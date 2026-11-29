@@ -1,0 +1,15 @@
+.git
+.github
+node_modules
+.cloudflare
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+**/__pycache__
+**/*.pyc
+**/*.session
+**/*.session-journal
+**/*.sqlite*
+**/*.pem
+**/*.key
