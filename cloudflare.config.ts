@@ -23,6 +23,7 @@ export default defineConfig({
       GALERIAS_PLUS_URL:bindings.text("https://buy.stripe.com/14A00k6Lu3QI2YTdn81B60j"),
       CUBANITAS_BRIDGE_URL:bindings.text("https://customer-service-uimy.onrender.com/cubanitas/bridge"),
       WG_CUTOVER_CONFIRMED:bindings.text("0"),
+      GALERIAS_PRIORITY_PARALLEL:bindings.text("4"),
       GALERIAS_R2_BUCKET:bindings.text("galeria"),
       WG_PUBLIC_ORIGIN:bindings.text("https://web-galerias.asainz1990.workers.dev"),
       GALERIAS_MANUAL_UPLOAD_ORIGINS:bindings.text("https://web-galerias.asainz1990.workers.dev"),
