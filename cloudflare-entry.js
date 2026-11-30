@@ -92,7 +92,23 @@ export default{
     if(url.pathname==="/__migration/status")return response({service:SERVICE,mode:desired,ready:false});
     if(desired==="staged")return response({service:SERVICE,mode:desired,ready:false},503);
     if(desired==="verify"&&!verifyRequest(request,env))return response({error:"Not found"},404);
-    return env.APP.getByName(desired==="verify"?"readonly-check-v3":"single").fetch(request);
+    const target=env.APP.getByName(desired==="verify"?"readonly-check-v3":"single");
+    // Post-payment navigation is a hint only; bootstrap still checks signed Telegram auth and paid access.
+    // Patch the existing frontend asset at the edge without rebuilding or restarting the gallery container.
+    if(desired==="live"&&request.method==="GET"&&url.pathname==="/web-galerias/static/app.js"){
+      const req=new Request(request);req.headers.delete("If-None-Match");req.headers.delete("If-Modified-Since");
+      const upstream=await target.fetch(req);
+      if(!upstream.ok||upstream.status!==200)return upstream;
+      const source=await upstream.text();
+      const marker='await restoreGalleryReturnPosition();';
+      const replacement='if(tg?.initDataUnsafe?.start_param==="plus_paid"&&S.me?.allowed){show("library");}else{await restoreGalleryReturnPosition();}';
+      const patched=source.includes(replacement)?source:source.replace(marker,replacement);
+      const headers=new Headers(upstream.headers);
+      for(const name of ["Content-Length","Content-Encoding","ETag","Last-Modified"])headers.delete(name);
+      headers.set("Cache-Control","no-cache");
+      return new Response(patched,{status:upstream.status,headers});
+    }
+    return target.fetch(request);
   },
   async scheduled(_controller,env,ctx){if(mode(env)==="verify")ctx.waitUntil(env.APP.getByName("readonly-check-v3").verifyReadOnly().catch(()=>{}));else if(mode(env)==="live")ctx.waitUntil(env.APP.getByName("single").tick().catch(()=>{}));}
 };
