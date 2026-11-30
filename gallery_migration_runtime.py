@@ -131,7 +131,7 @@ if __name__ == "__main__":
     elif mode == "live" and os.getenv("WG_CUTOVER_CONFIRMED") == "1":
         prepare_db_environment()
         origin = os.environ["WG_PUBLIC_ORIGIN"].rstrip("/")
-        if origin != "https://web-galerias.asainz1990.workers.dev":
+        if origin != "https://galerias.cubanas.net":
             raise RuntimeError("Unexpected gallery origin")
         os.environ["RENDER_EXTERNAL_URL"] = origin
         # Only enabled by an explicit, separately verified cutover.
