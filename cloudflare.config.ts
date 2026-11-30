@@ -1,4 +1,9 @@
 import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
+function requiredBuildValue(name:string):string {
+  const value=process.env[name];
+  if(value===undefined)throw new Error("Missing preserved build variable: "+name);
+  return value;
+}
 const application=defineContainer({
   name:"web-galerias",
   image:{dockerfile:"./Dockerfile"},
@@ -25,7 +30,8 @@ export default defineConfig({
       TOKEN_WEB:bindings.secret(),
       APP:bindings.durableObject({worker:"web-galerias",exportName:"AppContainer"}),
       CF_MIGRATION_MODE:bindings.text("live"),
-      CLOUD_R2:bindings.text("https://083e42c1eb3c85cdb081ef5e13798ddd.r2.cloudflarestorage.com"),
+      CLOUD_R2:bindings.text(requiredBuildValue("WG_BUILD_CLOUD_R2")),
+      GALERIAS_PAYMENT_TEST_UIDS:bindings.text(requiredBuildValue("WG_BUILD_GALERIAS_PAYMENT_TEST_UIDS")),
       GALERIAS_STRIPE_PRICE_ID:bindings.text("price_1UaHxOKjV2vzEefKTAdGJZej"),
       GALERIAS_STRIPE_PAYMENT_LINK_ID:bindings.text("plink_1UaHxeKjV2vzEefKyFVwXM99"),
       GALERIAS_STRIPE_PAYMENT_LINK_URL:bindings.text("https://buy.stripe.com/28EeVe4Dmfzq42Xbf01B60i"),
