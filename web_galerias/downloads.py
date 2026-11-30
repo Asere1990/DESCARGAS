@@ -67,6 +67,8 @@ _THUMBNAIL_SQL="""SELECT m.folder,m.thumb_key,m.file_key,m.kind,m.mime
  ))"""
 
 async def thumbnail_row(g,uid,item):
+    from .access_policy import require
+    await require(g,uid)
     from .core import customer_bot_signed
     from .permissions import is_admin,free_access,payment_test_user
     import os
