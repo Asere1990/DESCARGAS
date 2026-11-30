@@ -25,7 +25,16 @@ LOG = logging.getLogger("web-galerias-bot-feed")
 MAX_FILE_BYTES = 20_000_000 - 1
 MAX_THUMB_BYTES = 2 * 1024 * 1024
 LOCK_ID = 721_804_332_198
-BOT_WEBHOOK_URL = "https://cloudflare-t2gf.onrender.com/web-galerias/telegram-feed"
+# The Render production branch keeps the original endpoint. Only the explicitly
+# confirmed Cloudflare runtime may take over this dedicated bot's exact old webhook.
+WG_LEGACY_WEBHOOK_URL = "https://cloudflare-t2gf.onrender.com/web-galerias/telegram-feed"
+WG_CLOUDFLARE_WEBHOOK_URL = "https://web-galerias.asainz1990.workers.dev/web-galerias/telegram-feed"
+WG_CLOUDFLARE_CUTOVER = (
+    os.getenv("CF_MIGRATION_MODE") == "live"
+    and os.getenv("WG_CUTOVER_CONFIRMED") == "1"
+    and os.getenv("WG_PUBLIC_ORIGIN", "").rstrip("/") == "https://web-galerias.asainz1990.workers.dev"
+)
+BOT_WEBHOOK_URL = WG_CLOUDFLARE_WEBHOOK_URL if WG_CLOUDFLARE_CUTOVER else WG_LEGACY_WEBHOOK_URL
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wg_bot_feed_routes(
   folder BIGINT PRIMARY KEY REFERENCES wg_folders(id) ON DELETE CASCADE,
@@ -793,7 +802,8 @@ async def run(g):
                     me.get("can_read_all_group_messages", False))
                 hook = await telegram(session, bot_token, "getWebhookInfo")
                 existing = str(hook.get("url") or "").strip()
-                if existing and existing != BOT_WEBHOOK_URL:
+                if (existing and existing != BOT_WEBHOOK_URL and not (
+                        WG_CLOUDFLARE_CUTOVER and existing == WG_LEGACY_WEBHOOK_URL)):
                     g._bot_feed_webhook_host = _safe_webhook_host(existing)
                     g._bot_feed_receiver_state = "webhook_conflict"
                     LOG.warning(
