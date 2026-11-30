@@ -63,6 +63,39 @@ async def source_check(key, expected, cipher_key, check_gallery=False):
     except Exception as exc:
         return {"ok": False, "error_type": type(exc).__name__}
 
+async def bot_check(key):
+    import aiohttp
+    token = os.environ.get(key, "")
+    if not token:
+        return {"ok": False, "reason": "missing_configuration"}
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12)) as session:
+            async with session.get("https://api.telegram.org/bot" + token + "/getMe") as r:
+                body = await r.json()
+                return {"ok": r.status == 200 and body.get("ok") is True and
+                        body.get("result", {}).get("is_bot") is True}
+    except Exception as exc:
+        return {"ok": False, "error_type": type(exc).__name__}
+
+def payment_check():
+    from urllib.parse import urlsplit
+    expected = {
+        "GALERIAS_STRIPE_PRICE_ID": "price_1UaHxOKjV2vzEefKTAdGJZej",
+        "GALERIAS_STRIPE_PAYMENT_LINK_ID": "plink_1UaHxeKjV2vzEefKyFVwXM99",
+        "GALERIAS_PLUS_PRICE": "price_1Ub0KuKjV2vzEefKXkj5t1bF",
+        "GALERIAS_PLUS_LINK": "plink_1Ub0L3KjV2vzEefK47bPdXt2",
+    }
+    base_ok = all(os.getenv(k) == expected[k] for k in (
+        "GALERIAS_STRIPE_PRICE_ID","GALERIAS_STRIPE_PAYMENT_LINK_ID"))
+    plus_ok = all(os.getenv(k) == expected[k] for k in (
+        "GALERIAS_PLUS_PRICE","GALERIAS_PLUS_LINK"))
+    base_ok = base_ok and urlsplit(os.getenv("GALERIAS_STRIPE_PAYMENT_LINK_URL","")).hostname == "buy.stripe.com"
+    plus_ok = plus_ok and urlsplit(os.getenv("GALERIAS_PLUS_URL","")).hostname == "buy.stripe.com"
+    signature_configured = os.getenv("GALERIAS_STRIPE_WEBHOOK_SECRET","").startswith("whsec_")
+    return {"ok": bool(base_ok and plus_ok and signature_configured),
+            "base": bool(base_ok), "plus": bool(plus_ok),
+            "signature_configured": signature_configured}
+
 async def verify(request):
     # No imports of the production application, no Telegram client, no Stripe calls,
     # no database schema changes, no storage writes, no webhook changes.
@@ -83,8 +116,11 @@ async def verify(request):
             r2 = {"ok": True}
     except Exception as exc:
         r2 = {"ok": False, "error_type": type(exc).__name__}
-    ok = primary["ok"] and datos["ok"] and r2["ok"]
-    return web.json_response({"ok":ok,"read_only":True,"descargas":primary,"datos":datos,"r2":r2},
+    bot_feed, bot_public = await asyncio.gather(bot_check("TOKEN_WEB"), bot_check("TOKEN_NUEVO"))
+    payment = payment_check()
+    ok = primary["ok"] and datos["ok"] and r2["ok"] and bot_feed["ok"] and bot_public["ok"] and payment["ok"]
+    return web.json_response({"ok":ok,"read_only":True,"descargas":primary,"datos":datos,"r2":r2,
+                              "bot_feed":bot_feed,"bot_public":bot_public,"payments":payment},
                              status=200 if ok else 503,headers={"Cache-Control":"no-store"})
 
 if __name__ == "__main__":
