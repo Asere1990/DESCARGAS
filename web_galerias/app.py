@@ -344,6 +344,11 @@ def mount(app,service,*,enable_history_import=False):
     app.router.add_get("/web-galerias/file/{item}",save_file)
     app.router.add_post("/web-galerias/stripe",stripe)
     app.router.add_post("/web-galerias/internal/repair-paid",repair_paid)
+    async def policy_health(request):
+        from .access_policy import refresh
+        await refresh(g)
+        return web.json_response({"ready":True,"accessPolicy":True},headers={"Cache-Control":"no-store"})
+    app.router.add_get("/web-galerias/policy-health",policy_health)
     async def startup(_):
         g.task=asyncio.create_task(g.setup())
     async def cleanup(_):
