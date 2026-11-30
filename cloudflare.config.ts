@@ -12,6 +12,17 @@ export default defineConfig({
     workersDev:true,previewUrls:false,observability:{enabled:true},
     exports:{AppContainer:exports.durableObject({storage:"sqlite",container:application})},
     env:{
+      CLOUD_ID:bindings.secret(),
+      CLOUD_SECRET:bindings.secret(),
+      CUBANITAS_BRIDGE_SECRET:bindings.secret(),
+      DATABASE_URL:bindings.secret(),
+      DATOS_DB:bindings.secret(),
+      DATOS_KEY:bindings.secret(),
+      DESCARGAS_SESSION_KEY:bindings.secret(),
+      GALERIAS_STRIPE_WEBHOOK_SECRET:bindings.secret(),
+      PASSWORD:bindings.secret(),
+      TOKEN_NUEVO:bindings.secret(),
+      TOKEN_WEB:bindings.secret(),
       APP:bindings.durableObject({worker:"web-galerias",exportName:"AppContainer"}),
       CF_MIGRATION_MODE:bindings.text("staged"),
       CLOUD_R2:bindings.text("https://083e42c1eb3c85cdb081ef5e13798ddd.r2.cloudflarestorage.com"),
@@ -24,11 +35,15 @@ export default defineConfig({
       CUBANITAS_BRIDGE_URL:bindings.text("https://customer-service-uimy.onrender.com/cubanitas/bridge"),
       WG_CUTOVER_CONFIRMED:bindings.text("0"),
       GALERIAS_PRIORITY_PARALLEL:bindings.text("4"),
+      GALERIAS_SYNC_BATCH_FILES:bindings.text("3"),
+      GALERIAS_SYNC_DELAY_SECONDS:bindings.text("35"),
+      GALERIAS_MAX_BACKUP_MB:bindings.text("128"),
+      GALERIAS_VERIFIED_PAID_RECOVERY:bindings.text(""),
       GALERIAS_R2_BUCKET:bindings.text("galeria"),
       WG_PUBLIC_ORIGIN:bindings.text("https://web-galerias.asainz1990.workers.dev"),
       GALERIAS_MANUAL_UPLOAD_ORIGINS:bindings.text("https://web-galerias.asainz1990.workers.dev"),
-      GALERIAS_PUBLIC:bindings.text("0"),
-      GALERIAS_SYNC_ENABLED:bindings.text("0")
+      GALERIAS_PUBLIC:bindings.text("1"),
+      GALERIAS_SYNC_ENABLED:bindings.text("1")
     },
     triggers:[triggers.scheduled({schedule:"*/2 * * * *"})]
   },containers:[application]
