@@ -65,7 +65,16 @@ async def refresh(g,*,force=False):
                             FROM unnest($1::bigint[],$2::double precision[]) p(uid,released)
                             WHERE b.uid=p.uid AND b.blocked AND b.updated<=p.released
                         """,ids,times)
-            _cache=(t,blocked,released)
+            grants=data.get("external_grants",{})
+            if not isinstance(grants,dict) or len(grants)>100000:
+                raise ValueError("Invalid external grants")
+            external={}
+            for key,expiry in grants.items():
+                if not isinstance(key,str) or not key.isdigit() or not 0<int(key)<2**63 or type(expiry) not in (int,float) or not math.isfinite(expiry):
+                    raise ValueError("Invalid external grant")
+                if int(key) not in blocked:
+                    external[int(key)]=expiry
+            _cache=(t,blocked,released,external)
             return _cache
         except asyncio.CancelledError:
             raise
@@ -80,3 +89,9 @@ async def blocked(g,uid,*,force=False):
 async def require(g,uid,*,force=False):
     if await blocked(g,uid,force=force):
         raise web.HTTPForbidden(text="Cuenta restringida. Contacta con soporte.")
+
+
+async def external_expiry(g,uid):
+    snapshot=await refresh(g)
+    end=snapshot[3].get(int(uid),0)
+    return end if int(uid) not in snapshot[1] and end>time.time() else 0
