@@ -371,6 +371,9 @@ class GalleryCore:
                 "SELECT 1 FROM wg_web_dispute_blocks WHERE uid=$1",uid):
             return False
         if is_admin(uid):return True
+        from .access_policy import external_expiry
+        if await external_expiry(self,uid):
+            return not bool(await self.db().fetchval("SELECT blocked FROM wg_access_blocks WHERE uid=$1",uid))
         if await self.free_granted(uid):
             if await self.db().fetchval(
                     "SELECT blocked FROM wg_access_blocks WHERE uid=$1",uid):
@@ -529,7 +532,8 @@ class GalleryCore:
             "SELECT used FROM wg_quota WHERE uid=$1 AND day=$2",uid,utc_day()) or 0)
         from .permissions import payment_test_user
         from .payments import ready as stripe_ready
-        from .access_policy import blocked as global_blocked
+        from .access_policy import blocked as global_blocked,external_expiry
+        external_end=await external_expiry(self,uid) if allowed else 0
         checkout_enabled=(not allowed and not await global_blocked(self,uid) and (payment_test_user(uid)
                          or os.getenv("GALERIAS_PUBLIC","0")=="1"
                          or customer_bot_signed(uid))
@@ -550,6 +554,8 @@ class GalleryCore:
           "quota_tier":plan["tier"],"quota_linked":plan["linked_descargas"],
           "quota_plus_active":plan["plus_active"],
           "quota_plus_available":bool(allowed and download_plus.configured()),
+          "external_payment":bool(external_end),
+          "external_paid_until":int(external_end),
           "subscription_paid":paid,
           "subscription_paid_until":int(billing["paid_until"]) if paid else 0,
           "subscription_cancel_scheduled":bool(paid and billing["cancel_at_period_end"]),
