@@ -470,6 +470,9 @@ async def manual_paid_access_repair(g, request):
         return web.json_response({"status":"cancel_scheduled" if result["ok"] else
                                   "cancel_partial","paid_until":result["active_until"]},
                                  headers={"Cache-Control":"no-store"})
+    from .access_policy import blocked as global_blocked
+    if await global_blocked(g,uid,force=True):
+        return web.json_response({"status":"not_recoverable"},headers={"Cache-Control":"no-store"})
     rows=await recover_missing_paid_access(g,uid,data["actor"])
     restored=await restore_verified_existing(g,uid,data["actor"])
     paid=await g.db().fetchrow("""
