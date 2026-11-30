@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-const SERVICE="web-galerias",PORT=10000,ORIGIN="https://web-galerias.asainz1990.workers.dev";
+const SERVICE="web-galerias",PORT=10000,ORIGIN="https://galerias.cubanas.net";
 const response=(value,status=200)=>Response.json(value,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 export const mode=env=>env.CF_MIGRATION_MODE==="verify"?"verify":env.CF_MIGRATION_MODE==="live"&&env.WG_CUTOVER_CONFIRMED==="1"?"live":"staged";
 function matches(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.length||b.length<31)return false;let diff=0;for(let i=0;i<a.length;i++)diff|=a.charCodeAt(i)^b.charCodeAt(i);return diff===0;}
@@ -7,9 +7,9 @@ export function verifyRequest(req,env){return new URL(req.url).pathname==="/__mi
 export class AppContainer extends DurableObject {
   async ensure(){
     return this.ctx.blockConcurrencyWhile(async()=>{
-      const c=this.ctx.container,desired=mode(this.env),previous=await this.ctx.storage.get("mode");
+      const c=this.ctx.container,desired=mode(this.env),previous=await this.ctx.storage.get("mode"),origin=await this.ctx.storage.get("public-origin");
       if(!c)throw Error("container unavailable");
-      if(c.running&&(desired==="staged"||previous!==desired)){c.signal(15);return false;}
+      if(c.running&&(desired==="staged"||previous!==desired||origin!==ORIGIN)){c.signal(15);return false;}
       if(desired==="staged")return false;
       if(!c.running){
         const runtime={};
@@ -19,6 +19,7 @@ export class AppContainer extends DurableObject {
         runtime.PORT=String(PORT);runtime.CF_MIGRATION_MODE=desired;
         runtime.WG_PUBLIC_ORIGIN=ORIGIN;
         await this.ctx.storage.put("mode",desired);
+        await this.ctx.storage.put("public-origin",ORIGIN);
         c.start({enableInternet:true,env:runtime});
         this.ctx.waitUntil(c.monitor().catch(()=>console.warn("Gallery container stopped")));
       }
