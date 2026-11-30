@@ -9,7 +9,7 @@ export default defineConfig({
   accountId:"083e42c1eb3c85cdb081ef5e13798ddd",
   worker:{
     name:"web-galerias",entrypoint:"./cloudflare-entry.js",compatibilityDate:"2026-11-28",
-    workersDev:true,previewUrls:false,observability:{enabled:true},
+    workersDev:false,previewUrls:false,observability:{enabled:true},
     exports:{AppContainer:exports.durableObject({storage:"sqlite",container:application})},
     env:{
       CLOUD_ID:bindings.secret(),
