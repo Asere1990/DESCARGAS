@@ -307,6 +307,12 @@ class GalleryCore:
             await asyncio.sleep(5)
 
     async def auth(self,request):
+        from .access_policy import require
+        uid=await self.auth_identity(request)
+        await require(self,uid)
+        return uid
+
+    async def auth_identity(self,request):
         from descargas_app.security import validate_init_data
         raw=request.headers.get("X-Telegram-Init-Data","")
         if not raw:
@@ -357,6 +363,8 @@ class GalleryCore:
         return free_access(uid)
 
     async def entitled(self,uid):
+        from .access_policy import blocked
+        if await blocked(self,uid):return False
         # A proven dispute suspends access, including admin/test grants,
         # exactly as the central customer account restriction does.
         if await self.db().fetchval(
@@ -521,7 +529,8 @@ class GalleryCore:
             "SELECT used FROM wg_quota WHERE uid=$1 AND day=$2",uid,utc_day()) or 0)
         from .permissions import payment_test_user
         from .payments import ready as stripe_ready
-        checkout_enabled=(not allowed and (payment_test_user(uid)
+        from .access_policy import blocked as global_blocked
+        checkout_enabled=(not allowed and not await global_blocked(self,uid) and (payment_test_user(uid)
                          or os.getenv("GALERIAS_PUBLIC","0")=="1"
                          or customer_bot_signed(uid))
                          and not await self.db().fetchval(
