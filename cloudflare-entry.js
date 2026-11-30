@@ -13,7 +13,7 @@ export class AppContainer extends DurableObject {
     return this.ctx.blockConcurrencyWhile(async()=>{
       if(c?.running&&desired!=="staged"&&this._wgReadyMode===desired&&Date.now()-this._wgReadyAt<120000)return true;
       this._wgReadyMode=null;
-      const c=this.ctx.container,desired=mode(this.env),previous=await this.ctx.storage.get("mode"),origin=await this.ctx.storage.get("public-origin");
+      const previous=await this.ctx.storage.get("mode"),origin=await this.ctx.storage.get("public-origin");
       if(!c)throw Error("container unavailable");
       if(c.running&&(desired==="staged"||previous!==desired||origin!==ORIGIN)){c.signal(15);return false;}
       if(desired==="staged")return false;
