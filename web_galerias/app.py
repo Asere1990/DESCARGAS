@@ -87,6 +87,8 @@ class Gallery(GalleryCore):
                 uid,time.time(),view)
             return {"ok":True}
         if op=="checkout":
+            from .access_policy import require
+            await require(self,uid,force=True)
             if (await self.db().fetchval(
                     "SELECT blocked FROM wg_access_blocks WHERE uid=$1",uid)
                 or await self.db().fetchval(
