@@ -39,7 +39,7 @@ _THUMBNAIL_SQL="""SELECT m.folder,m.thumb_key,m.file_key,m.kind,m.mime
  AND NOT EXISTS (SELECT 1 FROM wg_web_dispute_blocks WHERE uid=$2)
  AND ($3::boolean OR (
    NOT EXISTS (SELECT 1 FROM wg_access_blocks WHERE uid=$2 AND blocked)
-   AND NOT EXISTS (
+   AND ($8::boolean OR NOT EXISTS (
      SELECT 1 FROM wg_web_refund_blocks r WHERE r.uid=$2
      AND NOT EXISTS (
        SELECT 1 FROM wg_checkouts c JOIN wg_link_subscriptions p
@@ -47,9 +47,9 @@ _THUMBNAIL_SQL="""SELECT m.folder,m.thumb_key,m.file_key,m.kind,m.mime
        WHERE c.uid=$2 AND c.session IS NOT NULL AND p.price_id=$6
          AND p.last_invoice_paid_at>r.event_created
      )
-   )
+   ))
    AND (
-     COALESCE((SELECT enabled FROM wg_free_access WHERE uid=$2),$4::boolean)
+     $8::boolean OR COALESCE((SELECT enabled FROM wg_free_access WHERE uid=$2),$4::boolean)
      OR ($5::boolean AND EXISTS (
        SELECT 1 FROM wg_subscriptions s WHERE s.uid=$2
        AND s.state IN ('active','trialing') AND s.paid_until>$7
@@ -67,7 +67,7 @@ _THUMBNAIL_SQL="""SELECT m.folder,m.thumb_key,m.file_key,m.kind,m.mime
  ))"""
 
 async def thumbnail_row(g,uid,item):
-    from .access_policy import require
+    from .access_policy import require,external_expiry
     await require(g,uid)
     from .core import customer_bot_signed
     from .permissions import is_admin,free_access,payment_test_user
@@ -75,7 +75,7 @@ async def thumbnail_row(g,uid,item):
     paid_allowed=(os.getenv("GALERIAS_PUBLIC","0")=="1"
                   or payment_test_user(uid) or customer_bot_signed(uid))
     return await g.db().fetchrow(_THUMBNAIL_SQL,item,uid,is_admin(uid),
-        free_access(uid),paid_allowed,os.getenv("GALERIAS_STRIPE_PRICE_ID",""),time.time())
+        free_access(uid),paid_allowed,os.getenv("GALERIAS_STRIPE_PRICE_ID",""),time.time(),bool(await external_expiry(g,uid)))
 
 
 async def media(g,request):
