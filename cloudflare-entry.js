@@ -26,6 +26,33 @@ export class AppContainer extends DurableObject {
       return true;
     });
   }
+  async verifyReadOnly(){
+    if(mode(this.env)!=="verify")return;
+    const key="wg-readonly-migration-v3";
+    if(await this.ctx.storage.get(key))return;
+    const attempts=Number(await this.ctx.storage.get(key+"-attempts")||0);
+    if(attempts>=3)return;
+    await this.ctx.storage.put(key+"-attempts",attempts+1);
+    let report={ok:false,read_only:true,error:"container_unavailable"};
+    try{
+      if(!await this.ensure())return;
+      for(let i=0;i<24;i++){
+        try{
+          const r=await this.ctx.container.getTcpPort(PORT).fetch("http://localhost:"+PORT+"/__migration/check");
+          const v=await r.json();
+          const checked=x=>({ok:x?.ok===true,account_rows:Number.isInteger(x?.account_rows)?x.account_rows:null,error_type:typeof x?.error_type==="string"&&/^[A-Za-z0-9_]{1,80}$/.test(x.error_type)?x.error_type:null});
+          report={ok:r.ok&&v.ok===true&&v.read_only===true,read_only:v.read_only===true,descargas:checked(v.descargas),datos:checked(v.datos),r2:{ok:v.r2?.ok===true},bot_feed:{ok:v.bot_feed?.ok===true},bot_public:{ok:v.bot_public?.ok===true},payments:{ok:v.payments?.ok===true,base:v.payments?.base===true,plus:v.payments?.plus===true,signature_configured:v.payments?.signature_configured===true},status:r.status};
+          break;
+        }catch(e){if(i<23)await scheduler.wait(1500);}
+      }
+      if(report.ok)await this.ctx.storage.put(key,true);
+    }catch(e){report={ok:false,read_only:true,error:"verification_unavailable"};}
+    finally{
+      console.log("WG_MIGRATION_READONLY_V3 "+JSON.stringify(report));
+      try{if(this.ctx.container?.running)await this.ctx.container.destroy("Read-only gallery check complete");}catch{}
+    }
+    return report;
+  }
   async tick(){
     if(mode(this.env)!=="live")return;
     if(await this.ensure())try{await this.ctx.container.getTcpPort(PORT).fetch("http://localhost:"+PORT+"/readyz");}catch{}
@@ -57,7 +84,7 @@ export default{
     if(url.pathname==="/__migration/status")return response({service:SERVICE,mode:desired,ready:false});
     if(desired==="staged")return response({service:SERVICE,mode:desired,ready:false},503);
     if(desired==="verify"&&!verifyRequest(request,env))return response({error:"Not found"},404);
-    return env.APP.getByName(desired==="verify"?"readonly-check":"single").fetch(request);
+    return env.APP.getByName(desired==="verify"?"readonly-check-v3":"single").fetch(request);
   },
-  async scheduled(_controller,env,ctx){if(mode(env)==="live")ctx.waitUntil(env.APP.getByName("single").tick().catch(()=>{}));}
+  async scheduled(_controller,env,ctx){if(mode(env)==="verify")ctx.waitUntil(env.APP.getByName("readonly-check-v3").verifyReadOnly().catch(()=>{}));else if(mode(env)==="live")ctx.waitUntil(env.APP.getByName("single").tick().catch(()=>{}));}
 };
