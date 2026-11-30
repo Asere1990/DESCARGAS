@@ -489,18 +489,28 @@ class GalleryCore:
                     folder.pop(field,None)
         if folders:
             from .downloads import temporary_link
+            # Resolve default covers in one round-trip, not once per folder.
+            missing=[f["id"] for f in folders if not f.get("cover_updated")]
+            covers={}
+            if missing:
+                rows=await self.db().fetch("""
+                  SELECT p.id AS folder_id,cover.id AS media_id
+                  FROM unnest($1::bigint[]) AS p(id)
+                  CROSS JOIN LATERAL (
+                    SELECT m.id FROM wg_media m
+                    WHERE """+public_sources_sql("m.folder","p.id")+"""
+                    AND m.state IN ('preview','ready') AND m.thumb_key IS NOT NULL
+                    ORDER BY m.date DESC LIMIT 1
+                  ) cover
+                """,missing)
+                covers={r["folder_id"]:r["media_id"] for r in rows}
             for folder in folders:
                 if folder.get("cover_updated"):
                     folder["cover"]=temporary_cover(self,uid,folder["id"])
                     folder.pop("cover_updated",None)
                     continue
                 folder.pop("cover_updated",None)
-                cover=await self.db().fetchval("""SELECT id FROM wg_media
-                  WHERE """+public_sources_sql()+""" AND state IN ('preview','ready')
-                    AND EXISTS(SELECT 1 FROM wg_folders origin
-                               WHERE origin.id=folder AND origin.active)
-                    AND thumb_key IS NOT NULL
-                  ORDER BY date DESC LIMIT 1""",folder["id"])
+                cover=covers.get(folder["id"])
                 folder["cover"]=("/web-galerias/media/"+str(cover)+"/thumb?t="+
                   temporary_link(self,uid,cover,"thumb")) if cover else None
         plan=await download_plus.tier(self,uid) if allowed else {
