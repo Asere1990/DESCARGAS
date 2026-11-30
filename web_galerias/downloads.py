@@ -31,15 +31,64 @@ def validate_link(g,value,kind):
         return p
     except Exception:raise web.HTTPForbidden(text="La dirección ha vencido.") from None
 
+# A single fresh database snapshot per thumbnail; no permission cache.
+# Same dispute, refund, free grant, subscription and folder rules as GalleryCore.
+_THUMBNAIL_SQL="""SELECT m.folder,m.thumb_key,m.file_key,m.kind,m.mime
+ FROM wg_media m
+ WHERE m.id=$1 AND m.state IN ('ready','preview')
+ AND NOT EXISTS (SELECT 1 FROM wg_web_dispute_blocks WHERE uid=$2)
+ AND ($3::boolean OR (
+   NOT EXISTS (SELECT 1 FROM wg_access_blocks WHERE uid=$2 AND blocked)
+   AND NOT EXISTS (
+     SELECT 1 FROM wg_web_refund_blocks r WHERE r.uid=$2
+     AND NOT EXISTS (
+       SELECT 1 FROM wg_checkouts c JOIN wg_link_subscriptions p
+         ON p.subscription=c.subscription
+       WHERE c.uid=$2 AND c.session IS NOT NULL AND p.price_id=$6
+         AND p.last_invoice_paid_at>r.event_created
+     )
+   )
+   AND (
+     COALESCE((SELECT enabled FROM wg_free_access WHERE uid=$2),$4::boolean)
+     OR ($5::boolean AND EXISTS (
+       SELECT 1 FROM wg_subscriptions s WHERE s.uid=$2
+       AND s.state IN ('active','trialing') AND s.paid_until>$7
+     ))
+   )
+   AND EXISTS (
+     SELECT 1 FROM wg_folders source
+     LEFT JOIN wg_folder_sources link ON link.source_folder=source.id
+     JOIN wg_folders f ON f.id=COALESCE(link.parent_folder,source.id)
+     LEFT JOIN wg_user_prefs p ON p.uid=$2
+     WHERE source.id=m.folder AND source.active AND f.active
+     AND (COALESCE(p.mode,'all')='all' OR EXISTS(
+       SELECT 1 FROM wg_user_folders u WHERE u.uid=$2 AND u.folder=f.id))
+   )
+ ))"""
+
+async def thumbnail_row(g,uid,item):
+    from .core import customer_bot_signed
+    from .permissions import is_admin,free_access,payment_test_user
+    import os
+    paid_allowed=(os.getenv("GALERIAS_PUBLIC","0")=="1"
+                  or payment_test_user(uid) or customer_bot_signed(uid))
+    return await g.db().fetchrow(_THUMBNAIL_SQL,item,uid,is_admin(uid),
+        free_access(uid),paid_allowed,os.getenv("GALERIAS_STRIPE_PRICE_ID",""),time.time())
+
+
 async def media(g,request):
     kind=request.match_info["kind"]
     p=validate_link(g,request.query.get("t"),kind)
     uid=identifier(p["uid"]);item=identifier(request.match_info["item"])
     if item!=p["item"]:raise web.HTTPForbidden()
-    row=await g.db().fetchrow("""SELECT folder,thumb_key,file_key,kind,mime
-       FROM wg_media WHERE id=$1 AND
-        (state='ready' OR ($2='thumb' AND state='preview'))""",item,kind)
-    if not row or not await g.permitted(uid,row["folder"]):raise web.HTTPForbidden()
+    if kind=="thumb":
+        row=await thumbnail_row(g,uid,item)
+        if not row:raise web.HTTPForbidden()
+    else:
+        row=await g.db().fetchrow("""SELECT folder,thumb_key,file_key,kind,mime
+           FROM wg_media WHERE id=$1 AND
+            (state='ready' OR ($2='thumb' AND state='preview'))""",item,kind)
+        if not row or not await g.permitted(uid,row["folder"]):raise web.HTTPForbidden()
     key=row["thumb_key"] if kind=="thumb" else row["file_key"]
     if not key:raise web.HTTPNotFound()
     # Only an explicitly requested video fallback uses Render bandwidth.
