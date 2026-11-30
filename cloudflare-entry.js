@@ -6,7 +6,13 @@ function matches(a,b){if(typeof a!=="string"||typeof b!=="string"||a.length!==b.
 export function verifyRequest(req,env){return new URL(req.url).pathname==="/__migration/check"&&req.method==="GET"&&typeof env.CF_MIGRATION_CHECK_TOKEN==="string"&&env.CF_MIGRATION_CHECK_TOKEN.length>=24&&matches(req.headers.get("Authorization")||"","Bearer "+env.CF_MIGRATION_CHECK_TOKEN);}
 export class AppContainer extends DurableObject {
   async ensure(){
+    // A running container has already been checked by this Durable Object.
+    // Do not serialize every media request behind storage/control-plane calls.
+    const desired=mode(this.env),c=this.ctx.container;
+    if(c?.running&&desired!=="staged"&&this._wgReadyMode===desired&&Date.now()-this._wgReadyAt<120000)return true;
     return this.ctx.blockConcurrencyWhile(async()=>{
+      if(c?.running&&desired!=="staged"&&this._wgReadyMode===desired&&Date.now()-this._wgReadyAt<120000)return true;
+      this._wgReadyMode=null;
       const c=this.ctx.container,desired=mode(this.env),previous=await this.ctx.storage.get("mode"),origin=await this.ctx.storage.get("public-origin");
       if(!c)throw Error("container unavailable");
       if(c.running&&(desired==="staged"||previous!==desired||origin!==ORIGIN)){c.signal(15);return false;}
@@ -24,6 +30,7 @@ export class AppContainer extends DurableObject {
         this.ctx.waitUntil(c.monitor().catch(()=>console.warn("Gallery container stopped")));
       }
       await c.setInactivityTimeout(10*60*1000);
+      this._wgReadyMode=desired;this._wgReadyAt=Date.now();
       return true;
     });
   }
