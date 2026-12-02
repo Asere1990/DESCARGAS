@@ -11,10 +11,10 @@
 <link rel="icon" type="image/png" href="/web-galerias/icon/192.png">
 <link rel="preload" as="image" fetchpriority="high" href="/web-galerias/assets/intro-poster">
 <title>Web Galerías</title>
-<link rel="stylesheet" href="/web-galerias/static/style.css?v=entry-current-design-20261113-v1-cancel-ui-admin-feed-1-folder-delete-history-accounts-delivery-intervals-1">
+<link rel="stylesheet" href="/web-galerias/static/style.css?v=entry-current-design-20261113-v1-cancel-ui-admin-feed-1-folder-delete-history-accounts-delivery-intervals-1-renewal-footer-20261202">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script defer src="/web-galerias/static/interval_import.js?v=3"></script>
-<script defer src="/web-galerias/static/app.js?v=playback-range-android-ios-20261113-v2-playback-alert-cubanitas-billing-20261113-admin-feed-1-folder-delete-history-accounts-delivery-resume-intervals-1"></script>
+<script defer src="/web-galerias/static/app.js?v=playback-range-android-ios-20261113-v2-playback-alert-cubanitas-billing-20261113-admin-feed-1-folder-delete-history-accounts-delivery-resume-intervals-1-renewal-footer-20261202"></script>
 <script defer src="/web-galerias/static/admin_tools.js?v=admin-original-media-20261112-v1"></script>
 <script defer src="/web-galerias/static/manual_upload.js?v=manual-r2-20261114-v2-caption"></script>
 <script defer src="/web-galerias/static/broadcast_ui.js?v=announcements-20261112-v1"></script>
@@ -102,14 +102,12 @@
        <button id="quota-plus" type="button" class="quota-upgrade-button quota-upgrade-paid hidden">♾ Descargas ilimitadas</button>
      </div>
    </section>
-   <section id="subscription-manage" class="hidden" aria-label="Gestionar renovación Web">
-     <button id="subscription-cancel" type="button">Cancelar suscripción</button>
-     <span id="subscription-status" class="subscription-status" role="status"></span>
-   </section>
   </main>
   <nav class="mobile-actions" aria-label="Accesos de Web Galerías">
    <button id="go-intro" type="button" class="mobile-action hidden" aria-label="Volver a la portada"><span aria-hidden="true">⌂</span> Portada</button>
    <button id="open-support-chat" type="button" class="mobile-action mobile-action-primary hidden" aria-label="Abrir chat con soporte"><span aria-hidden="true">💬</span> Chat con soporte<span id="support-unread" class="support-unread hidden" aria-label="Mensajes de soporte sin leer">0</span></button>
+   <button id="subscription-cancel" type="button" class="mobile-action mobile-action-danger hidden" aria-label="Eliminar suscripción">Eliminar suscripción</button>
+   <span id="subscription-status" class="subscription-status hidden" role="status"></span>
    <button id="admin-open" type="button" class="mobile-action mobile-action-primary hidden" aria-label="Abrir administración"><span aria-hidden="true">⚙</span> Administración</button>
   </nav>
  </section>

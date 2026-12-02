@@ -93,32 +93,28 @@ function updateQuotaStatus(){
  $("quota-plus")?.classList.toggle("hidden",unlimited||!S.me.quota_plus_available);
 }
 function renderSubscriptionManage(){
- const panel=$("subscription-manage"),button=$("subscription-cancel");
- const status=$("subscription-status");
- if(!panel||!button||!status)return;
- const paid=!!S.me?.subscription_paid&&!ADMIN_ACCOUNT_VIEW;
- panel.classList.toggle("hidden",!paid);
- if(!paid)return;
- const mainScheduled=!!S.me.subscription_cancel_scheduled;
- const plusActive=!!S.me.quota_plus_active;
- const plusScheduled=!!S.me.quota_plus_cancel_scheduled;
+ const button=$("subscription-cancel"),status=$("subscription-status");
+ if(!button||!status)return;
+ const paid=!!S.me?.subscription_paid&&!!S.me?.allowed&&!S.me?.admin&&!ADMIN_ACCOUNT_VIEW;
+ const mainScheduled=!!S.me?.subscription_cancel_scheduled;
+ const plusActive=!!S.me?.quota_plus_active;
+ const plusScheduled=!!S.me?.quota_plus_cancel_scheduled;
  const fullyScheduled=mainScheduled&&(!plusActive||plusScheduled);
+ button.classList.toggle("hidden",!paid||fullyScheduled);
+ status.classList.toggle("hidden",!paid||!mainScheduled);
+ status.classList.toggle("pending",paid&&mainScheduled&&!fullyScheduled);
+ if(!paid){status.textContent="";return;}
  const end=Number(S.me.subscription_paid_until)||0;
- const date=end>0?new Date(end*1000).toLocaleDateString("es-US",{
-   year:"numeric",month:"long",day:"numeric",timeZone:"America/New_York"}):"fecha pendiente";
- button.classList.toggle("hidden",fullyScheduled);
- button.textContent=mainScheduled?"Cancelar renovación de descargas ilimitadas":
-   "Cancelar suscripción";
+ const date=end>0?new Date(end*1000).toLocaleDateString("es-ES",{
+   year:"numeric",month:"2-digit",day:"2-digit",timeZone:"America/New_York"}):"";
+ button.textContent=S.billingCancellationPending?"Procesando…":
+   mainScheduled?"Completar cancelación":"Eliminar suscripción";
  button.disabled=!!S.billingCancellationPending;
- status.classList.toggle("pending",!fullyScheduled);
- status.textContent=fullyScheduled?"Activo hasta: "+date:
-   mainScheduled?"Tu membresía sigue activa hasta "+date+
-      ". Falta confirmar la cancelación del extra de descargas ilimitadas.":
-   plusActive?"Cancelar detiene futuras renovaciones de la membresía y las descargas ilimitadas.":
-     "Puedes cancelar futuras renovaciones y conservar el tiempo pagado.";
+ status.textContent=fullyScheduled?(date?"Renovación cancelada · Acceso hasta el "+date:"Renovación cancelada"):
+   mainScheduled?"Falta confirmar la cancelación del extra de descargas ilimitadas.":"";
 }
 async function cancelWebSubscription(){
- if(!S.me?.subscription_paid||ADMIN_ACCOUNT_VIEW||S.billingCancellationPending)return;
+ if(!S.me?.subscription_paid||!S.me?.allowed||S.me?.admin||ADMIN_ACCOUNT_VIEW||S.billingCancellationPending)return;
  const plus=!!S.me.quota_plus_active&&!S.me.quota_plus_cancel_scheduled;
  const description=plus?
    "Se cancelará la renovación de tu membresía y del extra de descargas ilimitadas. "+

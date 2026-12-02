@@ -137,3 +137,29 @@ test("customer support and upgrade components are independent of existing paymen
  assert.ok(js.includes('api("chat-link")'));
  assert.ok(css.includes(".mobile-action-primary"));
 });
+
+test("Web renewal control is beside support, not in a separate card",()=>{
+ const footer=html.split('<nav class="mobile-actions" aria-label="Accesos de Web Galerías">')[1].split("</nav>")[0];
+ assert.ok(footer.indexOf('id="open-support-chat"')<footer.indexOf('id="subscription-cancel"'));
+ assert.ok(footer.includes('>Eliminar suscripción</button>'));
+ assert.ok(!html.includes('id="subscription-manage"'));
+ const $=fakeNodes(),S={me:{allowed:true,subscription_paid:true,subscription_paid_until:1798200000}};
+ const ctx={$,S,ADMIN_ACCOUNT_VIEW:false,Date,Number};
+ vm.createContext(ctx);
+ vm.runInContext(part("function renderSubscriptionManage(){","async function cancelWebSubscription(){"),ctx);
+ ctx.renderSubscriptionManage();
+ assert.equal($("subscription-cancel").classList.contains("hidden"),false);
+ assert.equal($("subscription-status").classList.contains("hidden"),true);
+ S.me.subscription_cancel_scheduled=true;ctx.renderSubscriptionManage();
+ assert.equal($("subscription-cancel").classList.contains("hidden"),true);
+ assert.equal($("subscription-status").classList.contains("hidden"),false);
+ assert.match($("subscription-status").textContent,/Renovación cancelada · Acceso hasta el \d{2}\/\d{2}\/\d{4}/);
+ S.me.quota_plus_active=true;ctx.renderSubscriptionManage();
+ assert.equal($("subscription-cancel").classList.contains("hidden"),false);
+ assert.equal($("subscription-cancel").textContent,"Completar cancelación");
+ S.me.admin=true;ctx.renderSubscriptionManage();
+ assert.equal($("subscription-cancel").classList.contains("hidden"),true);
+ assert.equal($("subscription-status").classList.contains("hidden"),true);
+ S.me.admin=false;S.me.subscription_paid=false;ctx.renderSubscriptionManage();
+ assert.equal($("subscription-cancel").classList.contains("hidden"),true);
+});

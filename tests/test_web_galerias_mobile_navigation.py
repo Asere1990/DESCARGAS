@@ -54,7 +54,7 @@ class GalleryMobileNavigation(unittest.TestCase):
 
     def test_bottom_buttons_instead_of_unreachable_header_icons(self):
         self.assertEqual(len(self.doc.nav_classes),4)
-        self.assertEqual(set(self.doc.nav_classes[0]),{"go-intro","open-support-chat","admin-open"})
+        self.assertEqual(set(self.doc.nav_classes[0]),{"go-intro","open-support-chat","subscription-cancel","admin-open"})
         self.assertEqual(set(self.doc.nav_classes[1]),{"back-library","select-mode"})
         self.assertEqual(set(self.doc.nav_classes[2]),{"selection-cancel","selection-organize","selection-original","selection-admin-delete","selection-download"})
         self.assertIn('id="selection-admin-delete" type="button" class="mobile-action mobile-action-danger hidden"',self.html)
