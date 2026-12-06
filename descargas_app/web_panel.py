@@ -722,12 +722,27 @@ def mount_panel(app,service):
     async def index(request):
         base=request.path.rstrip('/')
         return web.Response(text=(ROOT/'index.html').read_text().replace('__PANEL_BASE__',html.escape(base,quote=True)),content_type='text/html',headers=HEADERS)
+    async def manifest(request):
+        base=request.path.removesuffix('/manifest.webmanifest')
+        return web.json_response({
+            'name':'DESCARGAS','short_name':'DESCARGAS','id':base,
+            'start_url':base,'scope':base,
+            'icons':[{'src':f'{base}/assets/app-icon-{size}.png','sizes':f'{size}x{size}','type':'image/png'} for size in (192,512)]
+        },content_type='application/manifest+json',headers=HEADERS)
     async def asset(request):
         filename=request.match_info['name']
+        if filename in ('app-icon-180.png','app-icon-192.png','app-icon-512.png'):
+            size=int(filename.removeprefix('app-icon-').removesuffix('.png'))
+            with Image.open(ROOT.parent/'web'/'descargas-logo.jpg') as source:
+                icon=source.convert('RGB').resize((size,size),Image.Resampling.LANCZOS)
+                data=io.BytesIO()
+                icon.save(data,format='PNG')
+            return web.Response(body=data.getvalue(),content_type='image/png',headers=HEADERS)
         if filename not in ('app.js','style.css','wallpaper.svg','lottie-light.js','lottie-LICENSE.txt'):raise web.HTTPNotFound()
         return web.FileResponse(ROOT/filename,headers=HEADERS)
     prefixes={'/panel',urlsplit(service.url).path.rstrip('/')+'/panel'}
     for prefix in prefixes:
         app.router.add_get(prefix,index);app.router.add_get(prefix+'/',index)
+        app.router.add_get(prefix+'/manifest.webmanifest',manifest)
         app.router.add_get(prefix+'/assets/{name}',asset);app.router.add_route('*',prefix+'/api/{op}',panel.handle)
     return panel
