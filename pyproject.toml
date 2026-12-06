@@ -10,7 +10,7 @@ dependencies = ["Telethon==1.45.0", "cryptg==0.6.0", "aiohttp>=3.12,<4", "Pillow
 
 [tool.setuptools.package-data]
 descargas_app = ["web/*", "panel_web/*", "miniapp_texts.json"]
-web_galerias = ["*.html", "*.css", "*.js"]
+web_galerias = ["*.html", "*.css", "*.js", "app-icon.webp"]
 
 [tool.setuptools.packages.find]
 include = ["descargas_app*", "web_galerias*"]

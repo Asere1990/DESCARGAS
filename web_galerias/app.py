@@ -23,21 +23,9 @@ ROOT=Path(__file__).resolve().parent
 
 @lru_cache(maxsize=3)
 def app_icon(size):
-    # Icono propio y neutro para la pantalla de inicio; no contiene datos privados.
-    art=Image.new("RGB",(size,size),(14,20,36))
-    d=ImageDraw.Draw(art)
-    radius=int(size*.19)
-    d.rounded_rectangle((int(size*.05),int(size*.05),
-                         int(size*.95),int(size*.95)),radius=radius,fill=(28,102,180))
-    pad=int(size*.20)
-    side=int(size*.24)
-    gap=int(size*.07)
-    for row in range(2):
-        for col in range(2):
-            x=pad+col*(side+gap)
-            y=pad+row*(side+gap)
-            d.rounded_rectangle((x,y,x+side,y+side),radius=int(size*.044),
-                                fill=(245,249,255) if row==0 and col==0 else (182,222,250))
+    # Icono de instalación de Web Galerías.
+    with Image.open(ROOT/"app-icon.webp") as source:
+        art=source.convert("RGB").resize((size,size),Image.Resampling.LANCZOS)
     out=io.BytesIO()
     art.save(out,format="PNG")
     return out.getvalue()
@@ -244,8 +232,8 @@ def mount(app,service,*,enable_history_import=False):
             "background_color":"#0b0d12",
             "theme_color":"#0b0d12",
             "icons":[
-                {"src":"/web-galerias/icon/192.png","sizes":"192x192","type":"image/png"},
-                {"src":"/web-galerias/icon/512.png","sizes":"512x512","type":"image/png"}]
+                {"src":"/web-galerias/icon/192.png?v=20261206","sizes":"192x192","type":"image/png"},
+                {"src":"/web-galerias/icon/512.png?v=20261206","sizes":"512x512","type":"image/png"}]
         },content_type="application/manifest+json",
           headers={"Cache-Control":"public, max-age=600"})
     async def icon(request):
