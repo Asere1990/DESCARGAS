@@ -16,6 +16,7 @@ from aiohttp import web
 from PIL import Image
 from telethon import types,utils,errors,functions
 from .moderation import authorized
+from . import panel_browser_auth
 from .creator_access import ACTOR,require_account,require_source,reviewer,police
 from .account_chat import connected, connected_parallel
 from .paid_media import purchased_items, reveal_purchased
@@ -163,6 +164,8 @@ class TelegramPanel:
         data=self.unpack(request.cookies.get('descargas_panel',''),'session');actor=integer(data.get('actor'))
         if not authorized(actor):raise web.HTTPForbidden()
         if data.get('version')!=(await self.s.repo.setting(f'web-panel-version:{self.s.bot_id}:{actor}') or '0'):raise web.HTTPUnauthorized()
+        if data.get('browser_epoch'):
+            await panel_browser_auth.check(self,actor,data['browser_epoch'])
         return data
     @asynccontextmanager
     async def account(self,actor,uid,timeout=45):
@@ -571,6 +574,12 @@ class TelegramPanel:
             if post:
                 expected=urlsplit(self.s.url)
                 if request.headers.get('Origin')!=f'{expected.scheme}://{expected.netloc}':raise web.HTTPForbidden()
+            if op=='browser-login' and post:
+                actor,version,epoch=await panel_browser_auth.verify(self,request)
+                value=self.pack('session',actor=actor,version=version,csrf=secrets.token_urlsafe(32),browser_epoch=epoch)
+                response=web.json_response({'ok':True},headers=HEADERS)
+                response.set_cookie('descargas_panel',value,httponly=True,secure=True,samesite='Strict',max_age=400*86400,path=request.path.split('/api/')[0] or '/')
+                return response
             if op=='login' and post:
                 self.rate('login:'+str(request.remote),15);body=await request.json();data=self.unpack(body.get('token'),'access');actor=integer(data.get('actor'))
                 if not authorized(actor) or data.get('version')!=(await self.s.repo.setting(f'web-panel-version:{self.s.bot_id}:{actor}') or '0'):raise web.HTTPUnauthorized()
@@ -585,6 +594,8 @@ class TelegramPanel:
                 from .panel_batch import download
                 return await download(self,request,actor,data)
             if post and not secrets.compare_digest(request.headers.get('X-Panel-CSRF',''),session['csrf']):raise web.HTTPForbidden()
+            if op=='browser-password' and post:
+                return web.json_response(await panel_browser_auth.register(self,request,session),headers=HEADERS)
             uid=integer(request.query.get('account')) if op in ('purchases','purchase-media','purchase-thumb','saved-chat','account-status','contact.vcf','accounts-search','chats','messages','gallery','member-list','gallery-count','chat-counts','media','thumb','avatar','account-profile','account-avatar','permissions','administrators','user-info','group-details','context','global-search','folders','topics','scheduled','library','library-thumb','events','changes','emoji') else None
             if op=='events' and request.method=='GET':return await self.live.stream(request,session,uid,request.query.get('peer',''))
             if op=='me' and request.method=='GET':return web.json_response({'actor':str(actor),'csrf':session['csrf'],'reviewer':reviewer(actor),'admin':police(actor),'zip_limit':10 if reviewer(actor) else 500},headers=HEADERS)
@@ -704,7 +715,7 @@ class TelegramPanel:
             return web.json_response(result,headers=HEADERS)
         except errors.FloodWaitError as exc:return web.json_response({'error':f'Telegram pide esperar {exc.seconds} segundos.','retry':exc.seconds},status=429,headers=HEADERS)
         except ValueError as exc:return web.json_response({'error':str(exc)},status=409,headers=HEADERS)
-        except web.HTTPException as exc:return web.json_response({'error':{401:'Abre tu panel desde /menu en Telegram.',403:'Acceso no autorizado.',404:'Opción no disponible.',429:'Espera un momento antes de repetir.',416:'Rango no disponible.'}.get(exc.status,'Solicitud no válida.')},status=exc.status,headers=HEADERS)
+        except web.HTTPException as exc:return web.json_response({'error':{401:'Inicia sesión para acceder al panel.',403:'Acceso no autorizado.',404:'Opción no disponible.',429:'Espera un momento antes de repetir.',416:'Rango no disponible.'}.get(exc.status,'Solicitud no válida.')},status=exc.status,headers=HEADERS)
         except errors.RPCError as exc:return web.json_response({'error':'Telegram rechazó la operación: '+type(exc).__name__},status=409,headers=HEADERS)
         except TimeoutError:return web.json_response({'error':'La consulta tardó demasiado. Puedes reintentar.'},status=504,headers=HEADERS)
         except Exception:return web.json_response({'error':'No se pudo completar la consulta. Reintenta en un momento.'},status=503,headers=HEADERS)
@@ -738,7 +749,7 @@ def mount_panel(app,service):
                 data=io.BytesIO()
                 icon.save(data,format='PNG')
             return web.Response(body=data.getvalue(),content_type='image/png',headers=HEADERS)
-        if filename not in ('app.js','style.css','wallpaper.svg','lottie-light.js','lottie-LICENSE.txt'):raise web.HTTPNotFound()
+        if filename not in ('app.js','browser-login.js','style.css','wallpaper.svg','lottie-light.js','lottie-LICENSE.txt'):raise web.HTTPNotFound()
         return web.FileResponse(ROOT/filename,headers=HEADERS)
     prefixes={'/panel',urlsplit(service.url).path.rstrip('/')+'/panel'}
     for prefix in prefixes:

@@ -192,3 +192,13 @@
 .account-card>.account{min-height:83px}
 .favorite-account-actions{display:grid;grid-template-columns:auto auto;align-items:center;gap:4px}
 .favorite-account-actions>.account-message-link{grid-column:1 / -1}
+
+/* Browser-only login controls, isolated from the existing account and chat UI. */
+.browser-credentials{display:grid;gap:12px;text-align:left;margin:18px 0}
+.browser-credentials label{display:grid;gap:6px;font-size:14px;font-weight:600;color:#47515b}
+.browser-credentials input{width:100%;padding:13px 12px;border:1px solid #dce1e5;border-radius:12px;background:#f6f8fa;font-size:16px;color:#15191d}
+.browser-credentials button[type=submit]{padding:13px;border-radius:12px;background:#0785f7;color:#fff;font-weight:650}
+.browser-credentials .browser-login-status{margin:0;font-size:13px;line-height:1.5}
+#browser-enroll-dialog{max-width:430px}
+#browser-enroll-dialog .browser-credentials{padding:0 20px 20px}
+#browser-enroll-dialog .browser-credentials p{font-size:14px;line-height:1.5}
