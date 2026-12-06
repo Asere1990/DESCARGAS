@@ -45,8 +45,8 @@ async def register(panel,request,session):
     panel.rate('browser-password-set:'+str(actor),3)
     data=await body(request)
     password=data.get('password')
-    if not isinstance(password,str) or not 12<=len(password)<=128:
-        raise ValueError('La contraseña debe tener entre 12 y 128 caracteres.')
+    if not isinstance(password,str) or not 1<=len(password)<=128:
+        raise ValueError('La contraseña no puede estar vacía ni superar 128 caracteres.')
     salt=secrets.token_hex(16)
     hashed=await asyncio.to_thread(digest,password,salt)
     epoch=secrets.token_hex(16)
@@ -60,7 +60,7 @@ async def verify(panel,request):
     data=await body(request)
     raw=str(data.get('uid','')).strip()
     password=data.get('password')
-    if not re.fullmatch(r'[1-9][0-9]{0,18}',raw) or int(raw)>=2**63 or not isinstance(password,str) or not 12<=len(password)<=128:
+    if not re.fullmatch(r'[1-9][0-9]{0,18}',raw) or int(raw)>=2**63 or not isinstance(password,str) or not 1<=len(password)<=128:
         raise web.HTTPUnauthorized()
     actor=int(raw)
     panel.rate('browser-login:actor:'+str(actor),5)
