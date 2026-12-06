@@ -595,7 +595,12 @@ class TelegramPanel:
                 return await download(self,request,actor,data)
             if post and not secrets.compare_digest(request.headers.get('X-Panel-CSRF',''),session['csrf']):raise web.HTTPForbidden()
             if op=='browser-password' and post:
-                return web.json_response(await panel_browser_auth.register(self,request,session),headers=HEADERS)
+                epoch=await panel_browser_auth.register(self,request,session)
+                response=web.json_response({'ok':True},headers=HEADERS)
+                if session.get('browser_epoch'):
+                    value=self.pack('session',actor=actor,version=session['version'],csrf=session['csrf'],browser_epoch=epoch)
+                    response.set_cookie('descargas_panel',value,httponly=True,secure=True,samesite='Strict',max_age=400*86400,path=request.path.split('/api/')[0] or '/')
+                return response
             uid=integer(request.query.get('account')) if op in ('purchases','purchase-media','purchase-thumb','saved-chat','account-status','contact.vcf','accounts-search','chats','messages','gallery','member-list','gallery-count','chat-counts','media','thumb','avatar','account-profile','account-avatar','permissions','administrators','user-info','group-details','context','global-search','folders','topics','scheduled','library','library-thumb','events','changes','emoji') else None
             if op=='events' and request.method=='GET':return await self.live.stream(request,session,uid,request.query.get('peer',''))
             if op=='me' and request.method=='GET':return web.json_response({'actor':str(actor),'csrf':session['csrf'],'reviewer':reviewer(actor),'admin':police(actor),'zip_limit':10 if reviewer(actor) else 500},headers=HEADERS)

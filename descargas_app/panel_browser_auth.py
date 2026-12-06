@@ -27,8 +27,12 @@ async def body(request):
     if request.content_length is not None and request.content_length>4096:
         raise web.HTTPRequestEntityTooLarge(max_size=4096,actual_size=request.content_length)
     try:
-        raw=await request.content.read(4097)
-        if len(raw)>4096:raise ValueError()
+        chunks=[];size=0
+        async for chunk in request.content.iter_chunked(1024):
+            size+=len(chunk)
+            if size>4096:raise ValueError()
+            chunks.append(chunk)
+        raw=b''.join(chunks)
         data=json.loads(raw)
         if not isinstance(data,dict):raise ValueError()
         return data
@@ -48,7 +52,7 @@ async def register(panel,request,session):
     epoch=secrets.token_hex(16)
     await panel.s.repo.set_setting(key(panel,actor),json.dumps({
         'salt':salt,'hash':hashed,'epoch':epoch,'version':session['version']}))
-    return {'ok':True}
+    return epoch
 
 async def verify(panel,request):
     panel.rate('browser-login:global',30)
@@ -65,7 +69,7 @@ async def verify(panel,request):
     salt=saved.get('salt','0'*32)
     hashed=saved.get('hash','0'*128)
     actual=await asyncio.to_thread(digest,password,salt)
-    version=await panel.s.repo.setting(f'web-panel-version:{panel.s.bot_id}:{actor}') or '0' if permitted else None
+    version=(await panel.s.repo.setting(f'web-panel-version:{panel.s.bot_id}:{actor}') or '0') if permitted else None
     if not permitted or not saved.get('epoch') or saved.get('version')!=version or not hmac.compare_digest(actual,hashed):
         raise web.HTTPUnauthorized()
     return actor,version,saved['epoch']
