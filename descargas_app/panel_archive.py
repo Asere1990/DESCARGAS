@@ -79,6 +79,10 @@ CREATE TABLE IF NOT EXISTS descarga_panel_archive_sources(
  UNIQUE(bot_id,actor,uid,source)
 );
 ALTER TABLE descarga_panel_archive_sources ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE descarga_panel_archive_sources ADD COLUMN IF NOT EXISTS last_saved_at DOUBLE PRECISION;
+ALTER TABLE descarga_panel_archive_sources ADD COLUMN IF NOT EXISTS telegram_pause_started_at DOUBLE PRECISION;
+ALTER TABLE descarga_panel_archive_sources ADD COLUMN IF NOT EXISTS telegram_pause_seconds BIGINT;
+ALTER TABLE descarga_panel_archive_sources ADD COLUMN IF NOT EXISTS telegram_pause_until DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS descarga_panel_archive_due ON descarga_panel_archive_sources(bot_id,enabled,next_run);
 CREATE TABLE IF NOT EXISTS descarga_panel_archive_items(
  archive_id TEXT NOT NULL REFERENCES descarga_panel_archive_sources(id),mid BIGINT NOT NULL,
@@ -171,19 +175,27 @@ class PanelArchive:
         if not member or getattr(member,'has_left',False) or getattr(participant,'left',False) or getattr(banned,'view_messages',False):
             raise ValueError('La cuenta vinculada debe seguir teniendo acceso autorizado al grupo o canal.')
 
-    async def listing(self,actor):
+    async def listing(self,actor,archive_id=None):
         self.authorized(actor);await self.schema()
+        if archive_id is not None and not re.fullmatch(r'[a-f0-9]{32}',archive_id):raise web.HTTPNotFound()
         rows=await self.s.repo.pool.fetch("""
             SELECT a.*,COALESCE(t.files,0) AS files,COALESCE(t.photos,0) AS photos,
                 COALESCE(t.videos,0) AS videos,COALESCE(t.gifs,0) AS gifs,COALESCE(t.bytes,0) AS bytes,
-                COALESCE((SELECT max(w.next_run) FROM descarga_panel_archive_sources w
-                    WHERE w.bot_id=a.bot_id AND w.uid=a.uid AND w.state='waiting'),0) AS telegram_wait_until
-            FROM descarga_panel_archive_sources a LEFT JOIN LATERAL (
+                COALESCE(w.next_run,0) AS telegram_wait_until,
+                CASE WHEN w.next_run>EXTRACT(EPOCH FROM now()) THEN w.telegram_pause_started_at ELSE a.telegram_pause_started_at END AS display_pause_started_at,
+                CASE WHEN w.next_run>EXTRACT(EPOCH FROM now()) THEN w.telegram_pause_seconds ELSE a.telegram_pause_seconds END AS display_pause_seconds,
+                CASE WHEN w.next_run>EXTRACT(EPOCH FROM now()) THEN w.next_run ELSE a.telegram_pause_until END AS display_pause_until
+            FROM descarga_panel_archive_sources a
+            LEFT JOIN LATERAL (
+                SELECT next_run,telegram_pause_started_at,telegram_pause_seconds
+                FROM descarga_panel_archive_sources w WHERE w.bot_id=a.bot_id AND w.uid=a.uid AND w.state='waiting'
+                ORDER BY next_run DESC LIMIT 1
+            ) w ON TRUE LEFT JOIN LATERAL (
                 SELECT count(*) AS files,count(*) FILTER(WHERE kind='photo') AS photos,
                  count(*) FILTER(WHERE kind='video') AS videos,count(*) FILTER(WHERE kind='gif') AS gifs,
                  sum(size) AS bytes FROM descarga_panel_archive_items WHERE archive_id=a.id
-            ) t ON TRUE WHERE a.bot_id=$1 AND a.actor=$2 ORDER BY a.updated DESC
-            """,self.s.bot_id,actor)
+            ) t ON TRUE WHERE a.bot_id=$1 AND a.actor=$2 AND ($3::text IS NULL OR a.id=$3) ORDER BY a.updated DESC
+            """,self.s.bot_id,actor,archive_id)
         items=[]
         for row in rows:
             try:await self.scope(actor,row['uid'],row['source'])
@@ -194,8 +206,12 @@ class PanelArchive:
                 'state':row['state'],'history_done':row['history_done'],'scanned':row['scanned'],
                 'skipped':row['skipped'],'updated':row['updated'],'last_error':row['last_error'],
                 'next_run':row['next_run'],'telegram_wait_until':row['telegram_wait_until'],
+                'last_saved_at':row.get('last_saved_at'),
+                'telegram_pause_started_at':row.get('display_pause_started_at',row.get('telegram_pause_started_at')),
+                'telegram_pause_seconds':row.get('display_pause_seconds',row.get('telegram_pause_seconds')),
+                'telegram_pause_until':row.get('display_pause_until',row.get('telegram_pause_until')),
                 **{k:int(row[k]) for k in ('files','photos','videos','gifs','bytes')}})
-        total=await self.used()
+        total=await self.used() if archive_id is None else sum(item['bytes'] for item in items)
         return {'items':items,'bytes':total,'limit':self.limit,'server_time':time.time()}
 
     async def used(self):
@@ -290,9 +306,14 @@ class PanelArchive:
             except ConnectionResetError:pass
             return response
 
-    async def state(self,archive_id,state,delay=15,detail=''):
-        await self.s.repo.pool.execute("UPDATE descarga_panel_archive_sources SET state=CASE WHEN enabled THEN $2 ELSE 'paused' END,updated=$3,next_run=$4,last_error=$5 WHERE id=$1",
-            archive_id,state,time.time(),time.time()+delay,detail[:240])
+    async def state(self,archive_id,state,delay=15,detail='',telegram_seconds=None):
+        now=time.time()
+        await self.s.repo.pool.execute("""UPDATE descarga_panel_archive_sources
+            SET state=CASE WHEN enabled THEN $2 ELSE 'paused' END,updated=$3,next_run=$4,last_error=$5,
+                telegram_pause_started_at=CASE WHEN $2='waiting' THEN $3 ELSE telegram_pause_started_at END,
+                telegram_pause_seconds=CASE WHEN $2='waiting' THEN $6::bigint ELSE telegram_pause_seconds END,
+                telegram_pause_until=CASE WHEN $2='waiting' THEN $4 ELSE telegram_pause_until END
+            WHERE id=$1""",archive_id,state,now,now+delay,detail[:240],telegram_seconds)
 
     async def foreground(self):
         # Yield to existing live panel transfers and existing bot deliveries.
@@ -360,8 +381,11 @@ class PanelArchive:
                 'mime':info['mime'],'duration':info.get('duration',0),'width':info.get('width',0),'height':info.get('height',0),
                 'caption':meta['text'] if options['captions'] else ''}
             comment_due=time.time() if options['replies'] and getattr(entity,'broadcast',False) else None
-            await self.s.repo.pool.execute("""INSERT INTO descarga_panel_archive_items(archive_id,mid,kind,size,object_key,thumb_key,payload,comment_due)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(archive_id,mid) DO NOTHING""",
+            await self.s.repo.pool.execute("""WITH inserted AS (
+                INSERT INTO descarga_panel_archive_items(archive_id,mid,kind,size,object_key,thumb_key,payload,comment_due)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(archive_id,mid) DO NOTHING RETURNING archive_id
+                ) UPDATE descarga_panel_archive_sources a SET last_saved_at=EXTRACT(EPOCH FROM clock_timestamp())
+                FROM inserted WHERE a.id=inserted.archive_id""",
                 row['id'],m.id,kind,size,key,thumb_key,self.s.repo.encode(saved),comment_due)
             if options['replies'] and getattr(m,'reply_to_msg_id',None) and not getattr(getattr(m,'reply_to',None),'reply_to_peer_id',None):
                 parent=await client.get_messages(entity,ids=m.reply_to_msg_id)
@@ -461,7 +485,7 @@ class PanelArchive:
                     try:
                         try:await self.step(row)
                         except OverflowError:await self.state(row['id'],'limit',300)
-                        except errors.FloodWaitError as e:await self.state(row['id'],'waiting',max(30,e.seconds+5),'Telegram solicitó una espera de '+str(e.seconds)+' segundos.')
+                        except errors.FloodWaitError as e:await self.state(row['id'],'waiting',max(30,e.seconds+5),'Telegram solicitó una espera de '+str(e.seconds)+' segundos.',telegram_seconds=e.seconds)
                         except (web.HTTPForbidden,errors.ChannelPrivateError) as exc:
                             await self.state(row['id'],'unavailable',180,'Acceso no disponible: '+self.archive_phase+' ('+type(exc).__name__+').')
                         except ArchiveTransferError as exc:
@@ -485,7 +509,7 @@ class PanelArchive:
 
     async def handle(self,request,actor,op):
         from .web_panel import HEADERS,integer
-        if op=='archive-list' and request.method=='GET':data=await self.listing(actor)
+        if op=='archive-list' and request.method=='GET':data=await self.listing(actor,request.query.get('id'))
         elif op=='archive-configure' and request.method=='POST':data=await self.configure(actor,await request.json())
         elif op=='archive-items' and request.method=='GET':data=await self.items(actor,request.query.get('id',''),integer(request.query.get('before','0'),0))
         elif op=='archive-replies' and request.method=='GET':data=await self.replies(actor,request.query.get('id',''),integer(request.query.get('message')),integer(request.query.get('offset','0'),0))

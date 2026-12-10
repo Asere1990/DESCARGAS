@@ -236,3 +236,35 @@ class ArchiveAuthorizationTests(unittest.IsolatedAsyncioTestCase):
             await PanelArchive.require_archive_confirmation(archive,11,22,-1002,{})
         await PanelArchive.require_archive_confirmation(archive,11,22,-1002,{'authorized':True})
         self.assertEqual(archive.s.repo.pool.fetchval.await_count,1)
+
+
+class ArchiveMonitoringTests(unittest.IsolatedAsyncioTestCase):
+    async def test_wait_start_and_duration_are_recorded_at_server_time(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(s=N(repo=N(pool=N(execute=AsyncMock()))))
+        with patch('descargas_app.panel_archive.time.time',return_value=1000):
+            await PanelArchive.state(archive,'a'*32,'waiting',125,'Telegram solicitó esperar',telegram_seconds=120)
+        call=archive.s.repo.pool.execute.call_args.args
+        self.assertEqual(call[1:],('a'*32,'waiting',1000,1125,'Telegram solicitó esperar',120))
+        self.assertIn('telegram_pause_started_at',call[0])
+        self.assertIn('telegram_pause_until',call[0])
+
+    async def test_single_source_refresh_is_scoped_and_uses_actual_times(self):
+        from descargas_app.panel_archive import PanelArchive
+        row={'id':'a'*32,'uid':2,'source':-1001,'payload':{'name':'Grupo autorizado','kind':'group','options':{}},
+             'enabled':True,'state':'waiting','history_done':False,'scanned':12,'skipped':1,'updated':1000,
+             'last_error':'','next_run':1125,'telegram_wait_until':1125,'telegram_pause_started_at':1000,
+             'telegram_pause_seconds':120,'telegram_pause_until':1125,'last_saved_at':990,'files':11,
+             'photos':10,'videos':1,'gifs':0,'bytes':123}
+        archive=N(s=N(bot_id=1,repo=N(decode=lambda x:x,pool=N(fetch=AsyncMock(return_value=[row])))),
+             authorized=lambda actor:None,schema=AsyncMock(),scope=AsyncMock(),used=AsyncMock(),limit=1000000)
+        with patch('descargas_app.panel_archive.time.time',return_value=1010):
+            result=await PanelArchive.listing(archive,1,'a'*32)
+        self.assertEqual(archive.s.repo.pool.fetch.call_args.args[1:],(1,1,'a'*32))
+        archive.used.assert_not_awaited()
+        archive.scope.assert_awaited_once_with(1,2,-1001)
+        item=result['items'][0]
+        self.assertEqual(item['last_saved_at'],990)
+        self.assertEqual(item['telegram_pause_started_at'],1000)
+        self.assertEqual(item['telegram_pause_seconds'],120)
+        self.assertEqual(item['telegram_pause_until'],1125)

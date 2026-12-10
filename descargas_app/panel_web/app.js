@@ -2858,7 +2858,29 @@ function panelArchiveDuration(seconds){
  const n=Math.max(0,Math.ceil(seconds)),h=Math.floor(n/3600),m=Math.floor(n%3600/60),s=n%60;
  return [h,m,s].map(x=>String(x).padStart(2,'0')).join(':');
 }
+// PANEL ARCHIVE MONITOR v1
+function panelArchiveTime(value){
+ const n=Number(value);if(!Number.isFinite(n)||n<=0)return '';
+ return new Date(n*1000).toLocaleString('es',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
 function panelArchiveStatusText(item,mode,now){
+ if(mode==='counts')return item.photos+' fotos · '+item.videos+' videos · '+item.gifs+' GIF · '+panelArchiveBytes(item.bytes);
+ if(mode==='scan')return item.scanned+' mensajes revisados';
+ if(mode==='last-file')return 'Último archivo confirmado: '+(panelArchiveTime(item.last_saved_at)||(item.files?'Hora no registrada todavía':'Ninguno'));
+ if(mode==='last-update')return 'Última actualización del respaldo: '+(panelArchiveTime(item.updated)||'Sin registro');
+ if(mode==='pause'){
+  const until=Number(item.telegram_wait_until||0),recorded=Number(item.telegram_pause_until||0),start=panelArchiveTime(item.telegram_pause_started_at);
+  const waiting=!!item.enabled&&(item.state==='waiting'||until>now);
+  if(!waiting&&!recorded)return '';
+  const deadline=waiting?Math.max(Number(item.next_run||0),until):recorded;
+  let duration=item.telegram_pause_seconds;
+  const parts=[waiting?'Pausa de Telegram':'Última pausa de Telegram'];
+  if(duration!==null&&duration!==undefined&&Number.isFinite(Number(duration)))parts.push('Duración: '+panelArchiveDuration(Number(duration)));
+  else parts.push('Duración original no registrada');
+  if(start)parts.push('Inicio: '+start);
+  if(deadline>0)parts.push((waiting?'Reintento previsto: ':'Reintento previsto entonces: ')+panelArchiveTime(deadline));
+  return parts.join(' · ');
+ }
  let state=item.enabled?item.state:'paused';
  const own=Number(item.next_run||0),shared=Number(item.telegram_wait_until||0);
  if(item.enabled&&shared>now&&state!=='syncing')state='waiting';
@@ -2881,13 +2903,13 @@ function panelArchiveTick(){
   const item=panelArchiveRows.find(x=>String(x.id)===node.dataset.archiveStatus);
   if(!item)continue;
   const label=panelArchiveStatusText(item,node.dataset.archiveStatusMode,now);
-  if(node.textContent!==label)node.textContent=label;
+  if(node.textContent!==label)node.textContent=label;if(node.dataset.archiveStatusMode==='pause')node.hidden=!label;
  }
 }
 function panelArchiveBindStatus(node,item,mode){
  if(!item)return;
  node.dataset.archiveStatus=String(item.id);node.dataset.archiveStatusMode=mode;
- node.textContent=panelArchiveStatusText(item,mode,panelArchiveNow());
+ node.textContent=panelArchiveStatusText(item,mode,panelArchiveNow());if(mode==='pause')node.hidden=!node.textContent;
 }
 function panelArchiveScheduleStatus(serial){
  clearTimeout(panelArchivePoll);
@@ -2907,9 +2929,13 @@ function panelArchiveSyncButton(){
  b.textContent=item?.enabled?'☁✓':'☁';b.classList.toggle('panel-archive-active',!!item?.enabled);
  b.setAttribute('aria-label',item?.enabled?'Respaldo activo':'Respaldar grupo o canal');b.title=b.getAttribute('aria-label');
 }
-async function panelArchiveRefresh(){
+async function panelArchiveRefresh(archiveId=null){
  if(!panelArchiveAvailable)return {items:[]};
- const data=await api('archive-list');panelArchiveRows=data.items||[];if(typeof data.server_time==='number'&&Number.isFinite(data.server_time)){panelArchiveServerTime=data.server_time;panelArchiveClockAt=performance.now();}panelArchiveSyncButton();panelArchiveTick();return data;
+ const data=await api('archive-list'+(archiveId?'?id='+encodeURIComponent(archiveId):''));
+ if(archiveId){const item=(data.items||[]).find(x=>String(x.id)===String(archiveId));if(!item)throw Error('El respaldo ya no está disponible.');const index=panelArchiveRows.findIndex(x=>String(x.id)===String(archiveId));if(index>=0)panelArchiveRows[index]=item;else panelArchiveRows.push(item);}
+ else panelArchiveRows=data.items||[];
+ if(typeof data.server_time==='number'&&Number.isFinite(data.server_time)){panelArchiveServerTime=data.server_time;panelArchiveClockAt=performance.now();}
+ panelArchiveSyncButton();panelArchiveTick();return data;
 }
 function panelArchiveModal(title){
  if(!$('panel-archive-dialog')){
@@ -2962,11 +2988,15 @@ async function panelArchiveList(){
    if(paused.length&&item===paused[0])box.append(el('strong','Respaldos pausados · '+paused.length));
    const card=el('div');card.className='panel-archive-card';
    const title=el('strong',item.name);const detail=el('small');panelArchiveBindStatus(detail,item,'list');
-   const counts=el('small',item.photos+' fotos · '+item.videos+' videos · '+item.gifs+' GIF · '+panelArchiveBytes(item.bytes));
-   const scan=el('small',item.scanned+' mensajes revisados');const actions=el('div');actions.className='panel-archive-actions';
+   const counts=el('small'),scan=el('small'),last=el('small'),updated=el('small'),pause=el('small');
+   panelArchiveBindStatus(counts,item,'counts');panelArchiveBindStatus(scan,item,'scan');
+   panelArchiveBindStatus(last,item,'last-file');panelArchiveBindStatus(updated,item,'last-update');panelArchiveBindStatus(pause,item,'pause');
+   const actions=el('div');actions.className='panel-archive-actions';
    actions.append(panelArchiveButton('Abrir galería',()=>panelArchiveGallery(item),'panel-archive-primary'));
    if(item.enabled)actions.append(panelArchiveButton('Pausar',async()=>{await api('archive-configure',{id:item.id,enabled:false});await draw();},'panel-archive-secondary'));
-   card.append(title,detail,counts,scan,actions);box.append(card);
+   const refresh=panelArchiveButton('Actualizar',async()=>{refresh.disabled=true;try{await panelArchiveRefresh(item.id);}finally{refresh.disabled=false;}},'panel-archive-secondary');
+   refresh.setAttribute('aria-label','Actualizar estado de '+item.name);actions.append(refresh);
+   card.append(title,detail,counts,scan,last,updated,pause,actions);box.append(card);
   }
   clearTimeout(panelArchivePoll);if(serial===panelArchiveLoadSerial&&panelArchiveDialog?.open)panelArchivePoll=setTimeout(poll,7000);
  };
