@@ -941,7 +941,7 @@ function zipStatus(text,percent=null){$('zip-progress').hidden=false;$('zip-prog
 $('batch-download').onclick=async()=>{if(!batchSelected.size||operationBusy||!chat||zipController)return;zipController=true;$('batch-download').disabled=true;zipStatus('Registrando entrega…');try{const r=await api('deliver-selection',{account:account.id,peer:chat.handle,messages:[...batchSelected]});zipStatus(r.message);notice(r.message);}catch(e){zipStatus(e.message);}finally{zipController=null;$('batch-download').disabled=!batchSelected.size||operationBusy;}};
 const cancelSelection=$('batch-cancel').onclick;
 $('batch-cancel').onclick=()=>{if(zipController)return;cancelSelection();};
-function installMediaSelection(node,m){let timer=null,start=null,suppressClick=false;const clear=()=>{clearTimeout(timer);timer=null;start=null;};node.addEventListener('pointerdown',event=>{if(event.button!==0||event.isPrimary===false||!batchEligible(m))return;clear();suppressClick=false;start={x:event.clientX,y:event.clientY};timer=setTimeout(()=>{timer=null;start=null;suppressClick=true;if(typeof mode!=='undefined'&&mode==='messages'&&!batchSelecting&&typeof messageOptions==='function'){messageOptions(messages.get(m.id)||m);return;}batchSelecting=true;toggleBatch(m);},500);});node.addEventListener('pointermove',event=>{if(start&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>10)clear();});for(const type of ['pointerup','pointercancel','pointerleave'])node.addEventListener(type,clear);node.addEventListener('contextmenu',event=>{if(batchEligible(m))event.preventDefault();});node.onclick=event=>{if(suppressClick){suppressClick=false;event.preventDefault();return;}if(batchSelecting)toggleBatch(m);else openMedia(m,node);};}
+function installMediaSelection(node,m){let timer=null,start=null,suppressClick=false;const clear=()=>{clearTimeout(timer);timer=null;start=null;};node.addEventListener('pointerdown',event=>{if(event.button!==0||event.isPrimary===false||(batchSelecting?!batchEligible(m):!m?.media))return;clear();suppressClick=false;start={x:event.clientX,y:event.clientY};timer=setTimeout(()=>{timer=null;start=null;suppressClick=true;if(typeof mode!=='undefined'&&!batchSelecting&&typeof messageOptions==='function'){messageOptions(messages.get(m.id)||m,m);return;}if(batchEligible(m)){batchSelecting=true;toggleBatch(m);}},500);});node.addEventListener('pointermove',event=>{if(start&&Math.hypot(event.clientX-start.x,event.clientY-start.y)>10)clear();});for(const type of ['pointerup','pointercancel','pointerleave'])node.addEventListener(type,clear);node.addEventListener('contextmenu',event=>{if(m?.media)event.preventDefault();});node.onclick=event=>{if(suppressClick){suppressClick=false;event.preventDefault();return;}if(batchSelecting)toggleBatch(m);else openMedia(m,node);};}
 function attachment(m){const info=m.media,b=el('button');b.className='attachment';b.dataset.mediaId=String(m.id);b.dataset.panelViewerKey=mediaKey(m);b.setAttribute('aria-label','Abrir '+(labels[info.type]||info.name));if(['photo','video','sticker'].includes(info.type)){const img=lazyImage(b,fileUrl('thumb',m),labels[info.type],m.protected);img.style.aspectRatio=String(info.width||4)+' / '+String(info.height||3);const glyph=el('span',info.type==='video'?'▶':'▧');glyph.className='placeholder';b.append(glyph);img.addEventListener('load',()=>{if(info.type!=='video')glyph.hidden=true;});if(info.duration){const d=el('span',Math.floor(info.duration/60)+':'+String(Math.floor(info.duration%60)).padStart(2,'0'));d.className='duration';b.append(d);}}else{b.classList.add(info.type==='document'?'document':'audio');const play=el('span',info.type==='document'?'↓':'▶');play.className='play';b.append(play);if(info.type!=='document'){const wave=el('span','┃▏┃▎┃▏┃▎┃▏┃');wave.className='wave';b.append(wave);}b.append(el('span',info.type==='document'?info.name:(info.duration?Math.floor(info.duration/60)+':'+String(Math.floor(info.duration%60)).padStart(2,'0'):labels[info.type])));}if(mode==='gallery'){b.dataset.message=String(m.id);const type=el('span',date(m.date));type.className='type';b.append(type);}if(m.protected){b.oncontextmenu=e=>e.preventDefault();b.classList.add('protected-media');}installMediaSelection(b,m);return b;}
 function richText(parent,text,entities=[],messageId){
  const allowed={Bold:'strong',Italic:'em',Underline:'u',Strike:'s',Code:'code',Pre:'code',Blockquote:'blockquote',Spoiler:'span',TextUrl:'a',Url:'a',Email:'a',Mention:'a'};
@@ -1069,7 +1069,57 @@ $('management').addEventListener('close',()=>{
  purchasesLeaving=false;
 });
 function option(parent,label,fn,danger=false){const button=el('button',label);if(danger)button.className='danger';button.onclick=async()=>{try{await fn();}catch(e){notice(e.message);}};parent.append(button);return button;}
-function messageOptions(message){const box=$('message-options');box.replaceChildren();const close=()=>$('message-actions').close();option(box,'Reaccionar',()=>{close();reactionDialog(message);});option(box,'↩ Responder',()=>{close();replyDraft=message;sendRequest=null;$('reply-draft-text').textContent='Respuesta: '+(message.text||labels[message.media?.type]||'Mensaje').slice(0,120);$('reply-draft').hidden=false;$('compose-text').focus();});if(!message.protected&&message.text)option(box,'Copiar texto',async()=>{await navigator.clipboard.writeText(message.text);close();});if(!message.protected)option(box,'Reenviar',()=>{close();forwardDialog(message);});if(message.out||capabilities?.rights.edit_messages)option(box,'Editar texto / comentario',()=>{close();editDialog(message);});if(message.out||chat.type==='private'||capabilities?.rights.delete_messages)option(box,'Eliminar para todos',async()=>{if(!confirm('¿Eliminar este mensaje para todos en '+chat.name+'?'))return;await change('delete',{message:message.id});close();await refreshAfterChange();},true);if(chat.type==='private'||capabilities?.rights.pin_messages){option(box,'Fijar mensaje',async()=>{if(!confirm('¿Fijar este mensaje en '+chat.name+'?'))return;await change('pin',{message:message.id});close();});option(box,'Desfijar mensaje',async()=>{await change('unpin',{message:message.id});close();});}if(panelAdmin&&chat.type!=='private'&&!message.out)option(box,'🚩 Reportar a Telegram',()=>{close();reportMessageDialog(message);});$('message-actions').showModal();}
+
+// PANEL CONTEXT SAVE v5 — use the existing authorized ALMACEN/bot delivery route.
+const panelContextSaves=new Set();
+function panelContextSaveable(m){return !!m?.media&&!Array.isArray(m.paid_media)&&(!m.expires_at||m.expires_at>Date.now()/1000);}
+function panelContextSame(scope){return !!account&&!!chat&&epoch===scope.epoch&&String(account.id)===String(scope.account)&&chat.handle===scope.peer;}
+async function panelContextSave(message,scope){
+ if(operationBusy||!panelContextSame(scope))return notice('La conversación cambió o hay una operación en curso.');
+ if(!panelContextSaveable(message))return notice('El archivo ya no está disponible.');
+ const group=message.grouped||null,key=JSON.stringify([scope.account,scope.peer,group||message.id,!!group]);
+ if(panelContextSaves.has(key))return notice('Ya se está registrando esta descarga.');
+ panelContextSaves.add(key);
+ try{
+  let ids=[message.id];
+  // The existing archive worker resolves a grouped Telegram message into its complete album.
+  // A reviewer receives only explicitly selected IDs in the bot DM, so resolve those too.
+  if(group&&panelReviewer){
+   const result=await api('context?account='+encodeURIComponent(scope.account)+'&peer='+encodeURIComponent(scope.peer)+'&message='+encodeURIComponent(message.id));
+   if(!panelContextSame(scope))return notice('La conversación cambió. No se registró la descarga.');
+   const candidates=[message,...messages.values(),...(Array.isArray(result.items)?result.items:[])];
+   ids=[...new Set(candidates.filter(m=>String(m.grouped)===String(group)&&panelContextSaveable(m)).map(m=>m.id))].sort((a,b)=>a-b);
+   if(!ids.length||ids.length>batchLimit)throw Error('El álbum supera el límite actual de archivos por entrega.');
+  }
+  if(!panelContextSame(scope))return;
+  const result=await api('deliver-selection',{account:scope.account,peer:scope.peer,messages:ids});
+  notice(result.message||'Descarga registrada. Recibirás la confirmación en el bot.');
+ }catch(e){notice(e.message||'No se pudo registrar la descarga.');}
+ finally{panelContextSaves.delete(key);}
+}
+function panelContextSaveOption(box,message,close,part=null){
+ if(!account||!chat)return;
+ const scope={account:account.id,peer:chat.handle,epoch};
+ if(panelContextSaveable(message)){
+  const b=option(box,message.grouped?'↓ Guardar álbum completo':'↓ Guardar',async()=>{
+   close();await panelContextSave(message,scope);
+  });
+  b.classList.add('panel-context-save');
+ }else if(Array.isArray(message.paid_media)&&message.paid_media.length){
+  const chosen=part&&Number.isInteger(part.paid_index)?part:mediaParts(message)[0];
+  if(chosen?.media){
+   const b=option(box,'↓ Guardar archivo comprado',()=>{
+    if(!panelContextSame(scope))return notice('La conversación cambió.');
+    close();openMedia(chosen);if(typeof panelViewerMenu==='function')panelViewerMenu(true);
+   });b.classList.add('panel-context-save');
+  }
+ }
+ if(mode==='gallery'&&!batchSelecting&&batchEligible(message)){
+  option(box,'Seleccionar archivos',()=>{if(!panelContextSame(scope))return;close();batchSelecting=true;toggleBatch(message);});
+ }
+}
+
+function messageOptions(message,part=null){const box=$('message-options');box.replaceChildren();const close=()=>$('message-actions').close();panelContextSaveOption(box,message,close,part);option(box,'Reaccionar',()=>{close();reactionDialog(message);});option(box,'↩ Responder',()=>{close();replyDraft=message;sendRequest=null;$('reply-draft-text').textContent='Respuesta: '+(message.text||labels[message.media?.type]||'Mensaje').slice(0,120);$('reply-draft').hidden=false;$('compose-text').focus();});if(!message.protected&&message.text)option(box,'Copiar texto',async()=>{await navigator.clipboard.writeText(message.text);close();});if(!message.protected)option(box,'Reenviar',()=>{close();forwardDialog(message);});if(message.out||capabilities?.rights.edit_messages)option(box,'Editar texto / comentario',()=>{close();editDialog(message);});if(message.out||chat.type==='private'||capabilities?.rights.delete_messages)option(box,'Eliminar para todos',async()=>{if(!confirm('¿Eliminar este mensaje para todos en '+chat.name+'?'))return;await change('delete',{message:message.id});close();await refreshAfterChange();},true);if(chat.type==='private'||capabilities?.rights.pin_messages){option(box,'Fijar mensaje',async()=>{if(!confirm('¿Fijar este mensaje en '+chat.name+'?'))return;await change('pin',{message:message.id});close();});option(box,'Desfijar mensaje',async()=>{await change('unpin',{message:message.id});close();});}if(panelAdmin&&chat.type!=='private'&&!message.out)option(box,'🚩 Reportar a Telegram',()=>{close();reportMessageDialog(message);});$('message-actions').showModal();}
 async function reportMessageDialog(m){
  if(!panelAdmin||!account||!chat||chat.type==='private'||m.out)return;
  const selectedAccount=account,selectedChat=chat;
@@ -2380,13 +2430,13 @@ function panelInstallFlow(root){
  root.addEventListener('touchmove',e=>{const g=panelPinch;if(!g||g.settling||e.touches.length!==2)return;if(e.cancelable)e.preventDefault();g.z=panelPinchLevel(g,panelPinchSpread(e.touches));panelZoomUntil=Date.now()+800;panelPinchQueue(g);},{passive:false,capture:true});
  for(const type of ['touchend','touchcancel'])root.addEventListener(type,e=>{const g=panelPinch;if(g&&e.touches.length<2)panelPinchSettle(g,type==='touchcancel');},{passive:true,capture:true});
  for(const type of ['gesturestart','gesturechange','gestureend'])root.addEventListener(type,e=>{if(mode==='gallery'&&e.cancelable)e.preventDefault();},{passive:false,capture:true});
- root.addEventListener('click',e=>{if(mode==='gallery'&&(panelPinch||Date.now()<panelZoomUntil)&&e.target.closest?.('.gallery-grid .attachment')||mode==='messages'&&Date.now()<panelContextUntil&&e.target.closest?.('.bubble')){e.preventDefault();e.stopImmediatePropagation();}},true);
+ root.addEventListener('click',e=>{if(mode==='gallery'&&(panelPinch||Date.now()<panelZoomUntil)&&e.target.closest?.('.gallery-grid .attachment')||mode==='messages'&&Date.now()<panelContextUntil&&e.target.closest?.('.bubble,.album')){e.preventDefault();e.stopImmediatePropagation();}},true);
  document.addEventListener('visibilitychange',()=>{if(document.hidden&&panelPinch)panelPinchClean(panelPinch);});
  const clearHold=()=>{if(panelContextHold){clearTimeout(panelContextHold.timer);panelContextHold=null;}};
  root.addEventListener('pointerdown',e=>{
   clearHold();
   if(mode!=='messages'||batchSelecting||e.button!==0||e.isPrimary===false||e.target.closest?.('button,a,input,textarea,select,.attachment'))return;
-  const bubble=e.target.closest?.('.bubble[data-message]'),m=bubble&&messages.get(Number(bubble.dataset.message));if(!m)return;
+  const bubble=e.target.closest?.('.bubble[data-message]')||e.target.closest?.('.album')?.querySelector('.bubble[data-message]'),m=bubble&&messages.get(Number(bubble.dataset.message));if(!m)return;
   const hold={x:e.clientX,y:e.clientY,epoch,timer:0};
   hold.timer=setTimeout(()=>{if(panelContextHold!==hold||epoch!==hold.epoch)return;clearHold();panelContextUntil=Date.now()+500;messageOptions(m);},470);panelContextHold=hold;
  },{passive:true});

@@ -363,3 +363,6 @@
  overflow-wrap:anywhere;background:transparent;
 }
 #thread:not(.gallery) .album.panel-album-sender-group>.bubble>.sender{display:none!important}
+
+/* PANEL CONTEXT SAVE v5 — highlight only the new existing-delivery action. */
+#message-actions .action-list>button.panel-context-save{color:#0875d3;font-weight:650}
