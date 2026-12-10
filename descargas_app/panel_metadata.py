@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import time
+from collections import OrderedDict
 
 from .creator_access import ACTOR
 
@@ -44,6 +45,7 @@ class PanelMetadataBackup:
         self.task=None
         self.completed={}
         self.next_due={}
+        self.confirmed_pages=OrderedDict()
 
     async def start(self):
         if self.storage.ready and self.task is None:self.task=asyncio.create_task(self.run())
@@ -60,21 +62,32 @@ class PanelMetadataBackup:
         return self.storage.url+'/v1/'+self.storage.system+'/metadata/'+archive_id+'/'+path
 
     async def put(self,archive_id,path,raw,immutable=False):
+        cache_key=(archive_id,path)
+        if immutable and cache_key in self.confirmed_pages:
+            self.confirmed_pages.move_to_end(cache_key)
+            return
         await self.archive.foreground()
         await asyncio.sleep(.2)
         url=self.url(archive_id,path);client=self.storage.http()
+        async def verify(response):
+            response.raise_for_status()
+            if response.content!=raw:raise ValueError('Metadata bytes not confirmed')
         if immutable:
-            old=await client.head(url,timeout=8)
+            old=await client.get(url,timeout=8,headers={'Accept-Encoding':'identity'})
             if old.status_code==200:
-                if int(old.headers.get('content-length','-1'))!=len(raw):raise ValueError('Metadata page size mismatch')
+                await verify(old)
+                self.confirmed_pages[cache_key]=True
+                if len(self.confirmed_pages)>20000:self.confirmed_pages.popitem(last=False)
                 return
             if old.status_code!=404:old.raise_for_status()
         result=await client.put(url,content=raw,headers={'Content-Type':'application/json'},timeout=20)
         result.raise_for_status()
         if int(result.json().get('size',-1))!=len(raw):raise ValueError('Metadata write not confirmed')
-        confirmation=await client.head(url,timeout=8)
-        confirmation.raise_for_status()
-        if int(confirmation.headers.get('content-length','-1'))!=len(raw):raise ValueError('Metadata size not confirmed')
+        confirmation=await client.get(url,timeout=8,headers={'Accept-Encoding':'identity'})
+        await verify(confirmation)
+        if immutable:
+            self.confirmed_pages[cache_key]=True
+            if len(self.confirmed_pages)>20000:self.confirmed_pages.popitem(last=False)
 
     async def page(self,archive_id,kind,records):
         raw=encoded({'schema':1,'archive_id':archive_id,'kind':kind,'records':records})

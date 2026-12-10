@@ -118,6 +118,7 @@ class PanelArchive:
         self.p=panel;self.s=panel.s;self.storage=panel.panel_storage;self.task=None;self.schema_ready=False
         self.limit=max(1,min(2_000_000_000_000,int(os.getenv('PANEL_ARCHIVE_LIMIT_BYTES','1000000000000'))))
         self.running=None;self.archive_phase='preparing';self.metadata_backup=PanelMetadataBackup(self)
+        self._archive_priority_until=0;self._archive_priority_busy=False
 
     async def start(self,app):
         if self.storage.ready:
@@ -225,9 +226,9 @@ class PanelArchive:
               INSERT INTO descarga_panel_archive_sources(id,bot_id,actor,uid,source,generation,payload,history_before,highwater,updated)
               VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
               ON CONFLICT(bot_id,actor,uid,source) DO UPDATE SET
-                 enabled=TRUE,state='queued',payload=EXCLUDED.payload,generation=EXCLUDED.generation,
+                 enabled=TRUE,state=CASE WHEN descarga_panel_archive_sources.state='waiting' AND descarga_panel_archive_sources.next_run>EXCLUDED.updated THEN 'waiting' ELSE 'queued' END,payload=EXCLUDED.payload,generation=EXCLUDED.generation,
                  history_before=CASE WHEN $11 THEN descarga_panel_archive_sources.history_before ELSE EXCLUDED.history_before END,
-                 history_done=CASE WHEN $11 THEN descarga_panel_archive_sources.history_done ELSE FALSE END,next_run=0,updated=EXCLUDED.updated
+                 history_done=CASE WHEN $11 THEN descarga_panel_archive_sources.history_done ELSE FALSE END,next_run=CASE WHEN descarga_panel_archive_sources.state='waiting' AND descarga_panel_archive_sources.next_run>EXCLUDED.updated THEN descarga_panel_archive_sources.next_run ELSE 0 END,updated=EXCLUDED.updated
               RETURNING id
               """,uuid.uuid4().hex,self.s.bot_id,actor,uid,source,generation,payload,top+1,top,time.time(),same_options)
             return {'ok':True,'id':row['id']}
@@ -283,8 +284,15 @@ class PanelArchive:
             archive_id,state,time.time(),time.time()+delay,detail[:240])
 
     async def foreground(self):
-        # Reserve capacity for existing panel requests. Never request handoff of the live listener.
-        while self.p.slots._value<2 or self.p.transfers._value<2:
+        # Yield to existing live panel transfers and existing bot deliveries.
+        # A short cached check avoids a database request for every download chunk.
+        while True:
+            now=time.monotonic()
+            if now>=self._archive_priority_until:
+                self._archive_priority_busy=bool(await self.s.repo.pool.fetchval(
+                    "SELECT 1 FROM descarga_jobs WHERE bot_id=$1 AND state IN ('queued','preparing','sending') LIMIT 1",self.s.bot_id))
+                self._archive_priority_until=now+2
+            if self.p.slots._value>=2 and self.p.transfers._value>=2 and not self._archive_priority_busy:return
             await asyncio.sleep(.5)
 
     async def still_enabled(self,row):
@@ -397,26 +405,30 @@ class PanelArchive:
                 await self.member(actor,uid,row['source'],client,entity)
                 self.archive_phase='leer historial'
                 await self.state(row['id'],'syncing',30)
-                # Give new arrivals precedence. Check a bounded associated-comment page between historical slices.
-                new=await client.get_messages(entity,min_id=row['highwater'],reverse=True,limit=24)
+                # Reuse one verified connection for a bounded batch. New arrivals
+                # take precedence; do not reconnect or refetch a page per file.
+                batch_deadline=time.monotonic()+90
+                new=await client.get_messages(entity,min_id=row['highwater'],reverse=True,limit=48)
                 if new:rows=new;forward=True
                 elif not row['history_done']:
                     if data['options']['replies'] and getattr(entity,'broadcast',False) and row['scanned']%5==0:await self.comments(row,client,entity)
-                    rows=await client.get_messages(entity,offset_id=row['history_before'],limit=24);forward=False
+                    rows=await client.get_messages(entity,offset_id=row['history_before'],limit=48);forward=False
                     if not rows:
                         await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET history_done=TRUE WHERE id=$1',row['id'])
                         await self.state(row['id'],'current',15);return
                 else:
                     if data['options']['replies'] and getattr(entity,'broadcast',False):await self.comments(row,client,entity)
                     await self.state(row['id'],'current',15);return
-                for m in rows:
+                for index,m in enumerate(rows):
+                    # Finish an in-flight file, but yield between files so other
+                    # groups and normal operations get a chance to run.
+                    if index and time.monotonic()>=batch_deadline:break
                     await self.still_enabled(row);await self.foreground()
                     self.archive_phase='guardar archivo'
                     saved=await self.item(row,data,client,entity,m)
                     field='highwater' if forward else 'history_before'
-                    await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET '+field+'=$2,scanned=scanned+1,skipped=skipped+$3 WHERE id=$1',
-                        row['id'],m.id,0 if saved else 1)
-                    if saved and visual_kind(m,entity):break
+                    await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET '+field+'=$2,scanned=scanned+1,skipped=skipped+$3,updated=$4 WHERE id=$1',
+                        row['id'],m.id,0 if saved else 1,time.time())
                 await self.state(row['id'],'syncing',1)
         finally:ACTOR.reset(marker)
 
@@ -425,7 +437,11 @@ class PanelArchive:
             try:
                 if not self.s.ready:await asyncio.sleep(2);continue
                 await self.schema()
-                row=await self.s.repo.pool.fetchrow('SELECT * FROM descarga_panel_archive_sources WHERE bot_id=$1 AND enabled AND next_run<=$2 ORDER BY next_run,updated LIMIT 1',self.s.bot_id,time.time())
+                row=await self.s.repo.pool.fetchrow("""SELECT a.* FROM descarga_panel_archive_sources a
+                    WHERE a.bot_id=$1 AND a.enabled AND a.next_run<=$2
+                    AND NOT EXISTS (SELECT 1 FROM descarga_panel_archive_sources w
+                        WHERE w.bot_id=a.bot_id AND w.uid=a.uid AND w.state='waiting' AND w.next_run>$2)
+                    ORDER BY a.next_run,a.updated LIMIT 1""",self.s.bot_id,time.time())
                 if not row:await asyncio.sleep(3);continue
                 # Separate advisory namespace, not the existing Telegram account locks.
                 async with self.s.repo.pool.acquire() as lock:
@@ -434,7 +450,7 @@ class PanelArchive:
                     try:
                         try:await self.step(row)
                         except OverflowError:await self.state(row['id'],'limit',300)
-                        except errors.FloodWaitError as e:await self.state(row['id'],'waiting',max(30,e.seconds+5))
+                        except errors.FloodWaitError as e:await self.state(row['id'],'waiting',max(30,e.seconds+5),'Telegram solicitó una espera de '+str(e.seconds)+' segundos.')
                         except (web.HTTPForbidden,errors.ChannelPrivateError) as exc:
                             await self.state(row['id'],'unavailable',180,'Acceso no disponible: '+self.archive_phase+' ('+type(exc).__name__+').')
                         except ArchiveTransferError as exc:

@@ -138,3 +138,68 @@ class MetadataRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):await job.snapshot(row)
         self.assertEqual(job.put.await_count,1)
         self.assertTrue(job.put.call_args.args[1].startswith('pages/'))
+
+
+class ArchiveBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_batch_reuses_one_connection_and_commits_every_message(self):
+        from contextlib import asynccontextmanager
+        from descargas_app.panel_archive import PanelArchive
+        messages=[N(id=i) for i in (100,99,98,97)]
+        entity=N(broadcast=False)
+        client=N(set_receive_updates=AsyncMock(),get_messages=AsyncMock(side_effect=[[],messages]))
+        connected=AsyncMock()
+        @asynccontextmanager
+        async def connection(service,uid):
+            await connected(service,uid)
+            yield client
+        archive=N(s=N(repo=N(decode=lambda x:x,pool=N(execute=AsyncMock()))),p=N(target=AsyncMock(return_value=entity)),
+            still_enabled=AsyncMock(),foreground=AsyncMock(),member=AsyncMock(),state=AsyncMock(),item=AsyncMock(return_value=True),comments=AsyncMock())
+        row={'id':'a'*32,'actor':1,'uid':2,'source':-1001,'generation':3,'payload':{'handle':'authorized','options':{'replies':False}},
+            'highwater':100,'history_before':101,'history_done':False,'scanned':0}
+        with patch('descargas_app.panel_archive.connected_parallel',connection):
+            await PanelArchive.step(archive,row)
+        connected.assert_awaited_once()
+        client.get_messages.assert_has_awaits([unittest.mock.call(entity,min_id=100,reverse=True,limit=48),unittest.mock.call(entity,offset_id=101,limit=48)])
+        self.assertEqual(archive.item.await_count,4)
+        self.assertEqual([call.args[2] for call in archive.s.repo.pool.execute.await_args_list],[100,99,98,97])
+
+    async def test_flood_wait_does_not_advance_failed_message(self):
+        from contextlib import asynccontextmanager
+        from telethon import errors
+        from descargas_app.panel_archive import PanelArchive
+        entity=N(broadcast=False)
+        client=N(get_messages=AsyncMock(side_effect=[[],[N(id=100),N(id=99),N(id=98)]]))
+        @asynccontextmanager
+        async def connection(service,uid):yield client
+        archive=N(s=N(repo=N(decode=lambda x:x,pool=N(execute=AsyncMock()))),p=N(target=AsyncMock(return_value=entity)),
+            still_enabled=AsyncMock(),foreground=AsyncMock(),member=AsyncMock(),state=AsyncMock(),
+            item=AsyncMock(side_effect=[True,errors.FloodWaitError(request=None,capture=120)]),comments=AsyncMock())
+        row={'id':'a'*32,'actor':1,'uid':2,'source':-1001,'generation':3,'payload':{'handle':'authorized','options':{'replies':False}},
+            'highwater':100,'history_before':101,'history_done':False,'scanned':0}
+        with patch('descargas_app.panel_archive.connected_parallel',connection):
+            with self.assertRaises(errors.FloodWaitError):await PanelArchive.step(archive,row)
+        self.assertEqual(archive.s.repo.pool.execute.await_count,1)
+        self.assertEqual(archive.s.repo.pool.execute.call_args.args[2],100)
+        self.assertEqual(archive.item.await_count,2)
+
+    async def test_priority_yields_to_existing_bot_work(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(s=N(bot_id=1,repo=N(pool=N(fetchval=AsyncMock(side_effect=[1,None])))),p=N(slots=N(_value=3),transfers=N(_value=2)),_archive_priority_until=0,_archive_priority_busy=False)
+        clock=iter([0,3,3,3,3,3])
+        with patch('descargas_app.panel_archive.time.monotonic',side_effect=lambda:next(clock,100)),patch('descargas_app.panel_archive.asyncio.sleep',new_callable=AsyncMock) as sleep:
+            await PanelArchive.foreground(archive)
+        self.assertGreaterEqual(sleep.await_count,1)
+
+    async def test_metadata_checks_actual_json_not_head_content_length(self):
+        from descargas_app.panel_metadata import PanelMetadataBackup
+        raw=b'{"schema":1}'
+        response=N(status_code=200,raise_for_status=lambda:None,content=raw)
+        client=N(get=AsyncMock(side_effect=[N(status_code=404),response]),put=AsyncMock(return_value=N(raise_for_status=lambda:None,json=lambda:{'size':len(raw)})))
+        storage=N(ready=True,system='datos',url='https://panel-private-storage.asainz1990.workers.dev',http=lambda:client)
+        backup=PanelMetadataBackup(N(s=N(),storage=storage,foreground=AsyncMock()))
+        path='pages/'+'f'*64+'.json'
+        await backup.put('a'*32,path,raw,immutable=True)
+        self.assertEqual(client.get.await_count,2)
+        client.put.assert_awaited_once()
+        await backup.put('a'*32,path,raw,immutable=True)
+        self.assertEqual(client.get.await_count,2)
