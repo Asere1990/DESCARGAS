@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "cf build",
-    "deploy": "cf deploy",
+    "deploy": "node -e \"const r=require('node:child_process').spawnSync('cf',['containers','build','.','--tag','web-galerias:nube-20261210-v1','--push'],{stdio:'inherit'});process.exit(r.status===null?1:r.status)\" --",
     "check": "node --check cloudflare-entry.js"
   },
   "devDependencies": {
