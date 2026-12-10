@@ -50,3 +50,42 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         async def chunks():yield b'abcd'
         with self.assertRaises(ValueError):await s.upload(digest('test'),'image/jpeg',chunks(),3)
         s.client.put.assert_not_awaited()
+
+
+class ArchiveMembershipTests(unittest.IsolatedAsyncioTestCase):
+    async def test_regular_member_can_archive_authorized_group(self):
+        from telethon import types
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(scope=AsyncMock())
+        entity=N(noforwards=False,left=False)
+        client=N(get_permissions=AsyncMock(return_value=N(is_admin=False,is_creator=False,has_left=False,participant=N())))
+        with patch('descargas_app.panel_archive.types.Chat',N):
+            await PanelArchive.member(archive,1,2,-1001,client,entity)
+        archive.scope.assert_awaited_once_with(1,2,-1001)
+        client.get_permissions.assert_awaited_once_with(entity,'me')
+    async def test_protected_or_inaccessible_group_still_denied(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(scope=AsyncMock())
+        client=N(get_permissions=AsyncMock())
+        with patch('descargas_app.panel_archive.types.Chat',N):
+            for entity in (N(noforwards=True,left=False),N(noforwards=False,left=True)):
+                with self.assertRaises(ValueError):
+                    await PanelArchive.member(archive,1,2,-1001,client,entity)
+        client.get_permissions.assert_not_awaited()
+    async def test_left_or_read_banned_member_still_denied(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(scope=AsyncMock())
+        entity=N(noforwards=False,left=False)
+        client=N(get_permissions=AsyncMock())
+        with patch('descargas_app.panel_archive.types.Chat',N):
+            for member in (None,N(has_left=True,participant=N()),N(has_left=False,participant=N(left=True)),N(has_left=False,participant=N(banned_rights=N(view_messages=True)))):
+                client.get_permissions.return_value=member
+                with self.assertRaises(ValueError):
+                    await PanelArchive.member(archive,1,2,-1001,client,entity)
+    async def test_existing_source_authorization_is_not_bypassed(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(scope=AsyncMock(side_effect=ValueError('Origen protegido')))
+        client=N(get_permissions=AsyncMock())
+        with self.assertRaisesRegex(ValueError,'Origen protegido'):
+            await PanelArchive.member(archive,1,2,-1001,client,N())
+        client.get_permissions.assert_not_awaited()

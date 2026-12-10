@@ -108,8 +108,12 @@ class PanelArchive:
         if not isinstance(entity,(types.Chat,types.Channel)) or getattr(entity,'noforwards',False) or getattr(entity,'left',False):
             raise ValueError('El grupo o canal no permite este respaldo.')
         member=await client.get_permissions(entity,'me')
-        if getattr(member,'has_left',False) or not (member.is_creator or member.is_admin):
-            raise ValueError('El respaldo permanente requiere un grupo o canal que administres y autorización para conservar su contenido.')
+        # Membership is sufficient when the actor has confirmed archival rights.
+        # This is not a bypass of Telegram read/forward restrictions.
+        participant=getattr(member,'participant',None)
+        banned=getattr(participant,'banned_rights',None)
+        if not member or getattr(member,'has_left',False) or getattr(participant,'left',False) or getattr(banned,'view_messages',False):
+            raise ValueError('La cuenta vinculada debe seguir teniendo acceso autorizado al grupo o canal.')
 
     async def listing(self,actor):
         self.authorized(actor);await self.schema()
