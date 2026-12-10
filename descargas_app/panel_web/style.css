@@ -248,3 +248,63 @@
  #message-tabs .panel-history-nav button{padding:5px 6px;font-size:11px}
  .conversation .viewer-note{gap:1px;padding-top:3px;font-size:10px}
 }
+
+
+/* PANEL FLOW v2: compact composer, native-style grid motion and existing contextual actions. */
+.conversation{position:relative;isolation:isolate}
+#panel-bottom-details{flex:none;max-height:34dvh;overflow:auto;background:#f4fff1f2;border-top:1px solid #c7d6c0}
+#panel-bottom-details .compose-tools{padding:5px 9px;gap:5px;flex-wrap:wrap;overflow:visible;background:transparent}
+#panel-bottom-details .viewer-note{padding:5px 9px 8px;gap:3px;line-height:1.4;background:transparent}
+#panel-bottom-details #account-chip{display:block}
+#panel-bottom-details .older{margin:5px auto;padding:7px 14px}
+.panel-bottom-bar{display:flex;flex:none;align-items:center;justify-content:space-between;gap:6px;padding:0 10px max(2px,env(safe-area-inset-bottom));background:#f3ffeaeb;color:#557762;min-height:24px}
+.panel-bottom-bar button{padding:4px 0;min-height:25px;font-size:11px;font-weight:600;display:flex;align-items:center;gap:5px;color:#47765b;text-align:left}
+.panel-bottom-bar .panel-chevron{font-size:12px}
+.panel-bottom-bar button[aria-expanded=true] .panel-chevron{transform:rotate(180deg)}
+#panel-bottom-live{min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px}
+.conversation #composer{padding:5px 9px;gap:7px}
+.conversation #composer .compose-body{padding:5px 11px;min-height:36px}
+.conversation #composer .attach,.conversation #composer .send-circle{width:35px;height:35px;flex:none;font-size:21px}
+.conversation #composer #compose-text{font-size:16px;min-height:24px}
+#thread[data-panel-density].gallery{padding:0;scrollbar-width:none;touch-action:pan-y}
+#thread[data-panel-density].gallery::-webkit-scrollbar{display:none}
+#thread[data-panel-density].gallery .gallery-grid{gap:2px;touch-action:pan-y;overflow:visible}
+#thread[data-panel-density].gallery .attachment{border-radius:0;touch-action:pan-y;overflow:hidden;transform-origin:0 0}
+#thread[data-panel-density].gallery .attachment img{display:block;width:100%;height:100%;max-height:none;min-height:0;object-fit:cover}
+#thread[data-panel-density].gallery .attachment .duration{bottom:3px;left:auto;right:3px;background:#101820a0;color:white;font-variant-numeric:tabular-nums}
+#thread[data-panel-density="5"].gallery .attachment .type,#thread[data-panel-density="10"].gallery .attachment .type{display:none}
+#thread[data-panel-density="10"].gallery .attachment .duration{font-size:7px;bottom:1px;right:1px;padding:0 1px}
+#thread .gallery-grid.panel-grid-zooming>.attachment{transition:none!important;transform-origin:0 0;will-change:auto}
+#thread .gallery-grid.panel-grid-zooming>.attachment .type{opacity:.35}
+#panel-scroll-date{position:absolute;right:10px;z-index:5;pointer-events:none;padding:5px 9px;border-radius:14px;color:#26312c;background:#fffffff0;box-shadow:0 1px 8px #213d2722;font-size:11px;font-weight:600}
+#panel-scroll-end{position:absolute;right:11px;z-index:5;width:37px;height:37px;border-radius:50%;background:#f5fff1f2;box-shadow:0 2px 9px #344b3330;color:#4a7856;font-size:23px}
+#thread:not(.gallery){padding:8px 10px}
+#thread:not(.gallery) .bubble{max-width:90%;padding:6px 8px;margin:3px 0;border-radius:13px 13px 13px 5px}
+#thread:not(.gallery) .bubble.out{margin-left:auto;border-radius:13px 13px 5px 13px}
+#thread:not(.gallery) .bubble .message-text{font-size:15px;line-height:1.38}
+#thread:not(.gallery) .bubble .attachment{max-width:100%;border-radius:9px}
+#thread:not(.gallery) .bubble .attachment img{max-height:420px}
+#thread:not(.gallery) .bubble .sender{font-size:12px;margin-bottom:3px}
+#thread:not(.gallery) .bubble time{font-size:10px;margin-top:2px}
+#thread:not(.gallery) .bubble .bubble-tools{min-width:24px;min-height:25px}
+#thread:not(.gallery) .album{gap:2px;padding:2px;max-width:92%;width:min(440px,92%);border-radius:11px;margin:3px 0}
+#thread:not(.gallery) .album.out{margin-left:auto}
+#thread:not(.gallery) .album>.bubble{padding:3px;max-width:100%;min-width:0;margin:0;border-radius:4px}
+#thread:not(.gallery) .album .attachment img{max-height:230px}
+#thread:not(.gallery) .album .sender{font-size:10px}
+#thread:not(.gallery) .album .message-text{font-size:13px}
+#thread:not(.gallery) .bubble-report{display:none} /* same report action remains in existing message menu */
+#message-actions{background:#f5fff1f2;backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border:1px solid #d8e6d4}
+#message-actions::backdrop{background:#1f392b42;backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+#message-actions header{min-height:45px;padding:7px 15px}
+#message-actions .action-list{padding:3px 13px 10px}
+#message-actions .action-list>button{font-size:15px;padding:10px 10px;min-height:43px;color:#243a2b;border-color:#cddacb80}
+#message-actions .action-list>button.danger{color:#c34242}
+#panel-media-date{display:block;font-size:11px;color:#788c80;white-space:nowrap;flex:none}
+@media(max-width:700px){
+ #message-actions{inset:auto 10px max(10px,env(safe-area-inset-bottom));width:calc(100% - 20px);max-width:380px;margin:0 auto;border-radius:19px;max-height:76dvh}
+ #thread:not(.gallery) .bubble{max-width:91%}
+ #thread:not(.gallery) .album{max-width:93%;width:93%}
+ #thread:not(.gallery) .album>.bubble{max-width:100%}
+ #panel-media-date{font-size:10px}
+}
