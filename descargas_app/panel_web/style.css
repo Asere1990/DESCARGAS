@@ -308,3 +308,50 @@
  #thread:not(.gallery) .album>.bubble{max-width:100%}
  #panel-media-date{font-size:10px}
 }
+
+
+/* PANEL NATIVE VIEWER v3 — full-screen media and continuous touch motion. */
+#media-dialog.panel-native-viewer[open]{position:fixed;inset:0;margin:0;width:100%;height:100%;height:100dvh;max-width:none;max-height:none;border-radius:0;border:0;background:#000;color:#fff;overflow:hidden;display:flex;flex-direction:column;isolation:isolate;overscroll-behavior:none}
+#media-dialog.panel-native-viewer::backdrop{background:#0000}
+#media-dialog.panel-native-viewer .media-dialog-header{position:absolute;top:0;left:0;right:0;z-index:6;min-height:0;display:flex;align-items:center;gap:8px;padding:max(8px,env(safe-area-inset-top)) 12px 8px;background:linear-gradient(#000b,transparent);border:0;transition:opacity .16s}
+#media-dialog.panel-native-viewer .media-dialog-header .icon,#panel-viewer-menu-toggle{flex:none;width:42px;height:42px;border:0;border-radius:50%;display:grid;place-items:center;background:#303030c9;color:#fff;font-size:24px;line-height:1;padding:0;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+#media-dialog.panel-native-viewer #close-media{font-size:29px}
+#media-dialog.panel-native-viewer .panel-viewer-heading{min-width:0;flex:1;max-width:65%;margin:auto;display:grid;gap:2px;text-align:center;border-radius:24px;background:#222b;padding:6px 12px}
+#media-dialog.panel-native-viewer #media-name{color:#fff;font-size:13px;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:600}
+#media-dialog.panel-native-viewer #panel-media-date{font-size:10px;color:#bdbdbd;overflow:hidden;text-overflow:ellipsis;margin:0;text-align:center}
+#media-dialog.panel-native-viewer #media-content{position:absolute;inset:0;background:transparent;display:flex;align-items:center;justify-content:center;min-height:0;overflow:hidden;touch-action:none;overscroll-behavior:none}
+#media-dialog.panel-native-viewer #media-content>img,#media-dialog.panel-native-viewer #media-content>video{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;object-fit:contain;margin:0;transform-origin:center;transition:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+#media-dialog.panel-native-viewer #media-content>video{height:calc(100% - 104px);top:52px}
+#media-dialog.panel-native-viewer #media-content>audio{position:relative;z-index:1}
+#media-dialog.panel-native-viewer .panel-viewer-preview-neighbor{pointer-events:none}
+#media-dialog.panel-native-viewer.panel-viewer-opening #media-content>img,#media-dialog.panel-native-viewer.panel-viewer-opening #media-content>video{opacity:0}
+#media-dialog .panel-viewer-flight{position:fixed;z-index:8;pointer-events:none;object-fit:cover;transform-origin:0 0;will-change:transform;border-radius:8px}
+#media-dialog.panel-native-viewer .panel-viewer-menu{position:absolute;right:10px;top:calc(max(8px,env(safe-area-inset-top)) + 50px);z-index:12;width:min(310px,calc(100% - 20px));max-height:72dvh;overflow:auto;display:grid;gap:0;padding:5px;background:#252525f5;border:1px solid #ffffff24;border-radius:16px;box-shadow:0 10px 34px #0008;backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);color:#fff}
+#media-dialog.panel-native-viewer .panel-viewer-menu>button,#media-dialog.panel-native-viewer .panel-viewer-menu>a{position:static;display:flex;align-items:center;justify-content:flex-start;width:100%;min-height:44px;margin:0;padding:11px 13px;border:0;border-radius:8px;background:transparent;color:#fff;font-size:14px;text-align:left;font-weight:500;text-decoration:none}
+#media-dialog.panel-native-viewer .panel-viewer-menu>#report-media{color:#ff8080}
+#media-dialog.panel-native-viewer .panel-viewer-menu>#download{font-weight:650;color:#fff}
+#media-dialog.panel-native-viewer .panel-viewer-menu .media-navigation{padding:4px;gap:4px;border-top:1px solid #ffffff18;justify-content:space-between}
+#media-dialog.panel-native-viewer .panel-viewer-menu .media-navigation button{background:#ffffff13;color:#fff;width:35px;height:34px;font-size:22px;border-radius:8px}
+#media-dialog.panel-native-viewer .panel-viewer-menu .media-navigation span{min-width:0;color:#c1c1c1;font-size:12px}
+#media-dialog.panel-native-viewer .panel-viewer-menu .prepared-download{background:#333;color:#fff;border-radius:9px;margin:5px;padding:8px}
+#media-dialog.panel-native-viewer .panel-viewer-menu .prepared-status,#media-dialog.panel-native-viewer .panel-viewer-menu .prepared-download small{color:#ccc}
+#media-dialog.panel-native-viewer #media-note{position:absolute;z-index:10;bottom:max(18px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);margin:0;max-width:calc(100% - 28px);width:max-content;padding:9px 14px;background:#282828e8;border-radius:15px;color:#fff;font-size:12px;text-align:center;pointer-events:auto}
+#media-dialog.panel-native-viewer #media-note:empty{display:none}
+#media-dialog.panel-native-viewer.panel-viewer-chrome-hidden .media-dialog-header{opacity:0;pointer-events:none}
+#media-dialog.panel-native-viewer .panel-viewer-menu[hidden]{display:none!important}
+#media-dialog.panel-native-viewer #media-content .panel-viewer-loading{position:absolute;z-index:1;width:28px;height:28px;border:2px solid #ffffff35;border-top-color:#fff;border-radius:50%;animation:panel-viewer-spin .65s linear infinite;pointer-events:none}
+@keyframes panel-viewer-spin{to{transform:rotate(360deg)}}
+/* An album uses matching square media tiles, not individually sized message cards. */
+#thread:not(.gallery) .album.panel-native-album{display:grid;grid-template-columns:repeat(var(--album-cols,2),minmax(0,1fr));align-items:start;gap:2px;padding:2px;max-width:93%;width:min(440px,93%);overflow:hidden;border-radius:13px;background:#ffffffd9}
+#thread:not(.gallery) .album.panel-native-album.out{background:#e4ffc8}
+#thread:not(.gallery) .album.panel-native-album>.bubble{position:relative;min-width:0;width:100%;max-width:100%;padding:0;margin:0;box-shadow:none;border-radius:0;background:transparent}
+#thread:not(.gallery) .album.panel-native-album>.bubble>.attachment{position:relative;width:100%;max-width:none;height:auto;min-height:0;aspect-ratio:1;overflow:hidden;border-radius:3px;display:block;margin:0;background:#dfe7df}
+#thread:not(.gallery) .album.panel-native-album>.bubble>.attachment img{position:absolute;inset:0;width:100%;height:100%;max-width:none;max-height:none;min-height:0;object-fit:cover;aspect-ratio:1!important}
+#thread:not(.gallery) .album.panel-native-album>.bubble>.sender{position:absolute;z-index:2;top:4px;left:4px;right:27px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:max-content;max-width:calc(100% - 32px);font-size:9px;padding:2px 4px;background:#0007;color:#fff;border-radius:4px;pointer-events:none}
+#thread:not(.gallery) .album.panel-native-album>.bubble>.bubble-tools{position:absolute;z-index:3;right:3px;top:3px;float:none;margin:0;min-width:22px;min-height:22px;color:#fff;background:#0006;font-size:15px;line-height:1}
+#thread:not(.gallery) .album.panel-native-album>.bubble>time{position:absolute;z-index:2;right:3px;bottom:3px;color:white;background:#0007;padding:2px 4px;border-radius:7px;font-size:9px;pointer-events:none}
+#thread:not(.gallery) .album.panel-native-album>.bubble.panel-album-caption>time{position:static;color:#73907b;background:transparent;padding:2px 5px}
+#thread:not(.gallery) .album.panel-native-album>.bubble>.message-text{padding:5px 5px 2px;font-size:13px;overflow-wrap:anywhere}
+#thread:not(.gallery) .album.panel-native-album>.bubble>.attachment .duration{bottom:4px;left:4px;right:auto}
+#thread:not(.gallery) .album.panel-native-album>.bubble>.attachment .placeholder{font-size:25px}
+@media(prefers-reduced-motion:reduce){#media-dialog.panel-native-viewer .media-dialog-header{transition:none}}
