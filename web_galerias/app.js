@@ -2466,6 +2466,7 @@ async function loadAdmin(background=false){
   window.GalleryIntervals?.refreshed(overview,api,notice,galleryHistoryLogin,loadAdmin);
   window.CubanitasTools?.adminRefreshed?.(S.admin);
   window.GalleryManualUpload?.refreshed?.(S.admin);
+  window.GalleryNube?.refreshed?.(api);
   await window.CubanitasTools?.refreshUserStats?.();
  }catch(e){notice(e.message);}
 }
@@ -3043,7 +3044,7 @@ async function openAdminScreen(){
 }
 $("admin-open").onclick=openAdminScreen;
 $("subscription-cancel").onclick=cancelWebSubscription;
-$("admin-back").onclick=()=>show("library");
+$("admin-back").onclick=()=>{window.GalleryNube?.hide?.();show("library");};
 $("admin-refresh").onclick=loadAdmin;
 document.querySelectorAll(".admin-tabs button").forEach(b=>b.onclick=()=>switchAdminTab(b.dataset.tab));
 $("new-cover").onchange=()=>{
