@@ -111,32 +111,60 @@ class NubeExport:
                        (digest,bot_id,actor,archive_id,destination,expires)
                        VALUES ($1,$2,$3,$4,$5,$6)""",
                     grant_digest(token), self.service.bot_id, actor, archive_id, destination, expires)
-        return web.json_response({"grant": token, "expires": expires}, headers=HEADERS)
+        return web.json_response({"ok": True, "expires": expires}, headers=HEADERS)
 
-    async def authenticate(self, request):
+    def trusted_destination(self, request):
         destination = request.headers.get("X-Nube-Destination", "")
         key = destination_key(destination)
         supplied = request.headers.get("Authorization", "")
         if not key or not supplied.isascii() or not hmac.compare_digest(supplied, "Bearer " + key):
             raise web.HTTPUnauthorized()
-        digest = grant_digest(request.headers.get("X-Nube-Grant", ""))
+        raw = request.headers.get("X-Nube-Actor", "")
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", raw) or int(raw) >= 2**63:
+            raise web.HTTPUnauthorized()
+        return destination, int(raw)
+
+    async def catalog(self, destination, actor):
+        self.archive.authorized(actor)
+        await self.schema()
+        rows = await self.service.repo.pool.fetch(
+            """SELECT DISTINCT archive_id FROM descarga_nube_export_grants
+               WHERE bot_id=$1 AND actor=$2 AND destination=$3
+               AND NOT revoked AND expires>$4 LIMIT 500""",
+            self.service.bot_id, actor, destination, time.time())
+        groups = []
+        for entry in rows:
+            try:
+                row = await self.owner_row(actor, entry["archive_id"])
+                data = self.service.repo.decode(row["payload"])
+                groups.append({"id": entry["archive_id"], "name": str(data["name"])[:200]})
+            except (ValueError, KeyError, web.HTTPException):
+                continue
+        return groups
+
+    async def authenticate(self, request, destination, actor):
+        archive_id = request.query.get("archive", "")
+        if not re.fullmatch(r"[a-f0-9]{32}", archive_id):
+            raise web.HTTPNotFound()
         await self.schema()
         row = await self.service.repo.pool.fetchrow(
-            """SELECT actor,archive_id FROM descarga_nube_export_grants
-               WHERE digest=$1 AND bot_id=$2 AND destination=$3
-               AND NOT revoked AND expires>$4""",
-            digest, self.service.bot_id, destination, time.time())
+            """SELECT 1 FROM descarga_nube_export_grants
+               WHERE bot_id=$1 AND actor=$2 AND archive_id=$3 AND destination=$4
+               AND NOT revoked AND expires>$5 LIMIT 1""",
+            self.service.bot_id, actor, archive_id, destination, time.time())
         if not row:
-            raise web.HTTPUnauthorized()
-        actor, archive_id = row["actor"], row["archive_id"]
-        self.panel.rate("nube:" + str(actor), 120)
+            raise web.HTTPForbidden()
         await self.owner_row(actor, archive_id)
-        return actor, archive_id
+        return archive_id
 
     async def handle(self, request):
         try:
-            actor, archive_id = await self.authenticate(request)
+            destination, actor = self.trusted_destination(request)
+            self.panel.rate("nube:" + str(actor), 120)
             op = request.match_info["op"]
+            if op == "catalog" and request.method == "GET":
+                return web.json_response({"items": await self.catalog(destination, actor)}, headers=HEADERS)
+            archive_id = await self.authenticate(request, destination, actor)
             if op == "items" and request.method == "GET":
                 before = number(request.query.get("before", "0"), True)
                 result = await self.archive.items(actor, archive_id, before)
