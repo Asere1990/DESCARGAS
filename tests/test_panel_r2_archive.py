@@ -219,3 +219,20 @@ class ArchiveCountdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['items'][0]['next_run'],1120)
         self.assertEqual(result['items'][0]['telegram_wait_until'],1150)
         archive.scope.assert_awaited_once_with(1,2,-1001)
+
+
+class ArchiveAuthorizationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_existing_authorized_source_needs_no_repeat_confirmation(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(s=N(bot_id=7,repo=N(pool=N(fetchval=AsyncMock(return_value=1)))))
+        await PanelArchive.require_archive_confirmation(archive,11,22,-1001,{})
+        archive.s.repo.pool.fetchval.assert_awaited_once()
+        self.assertEqual(archive.s.repo.pool.fetchval.call_args.args[1:],(7,11,22,-1001))
+
+    async def test_new_source_requires_explicit_confirmation(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(s=N(bot_id=7,repo=N(pool=N(fetchval=AsyncMock(return_value=None)))))
+        with self.assertRaisesRegex(ValueError,'Confirma'):
+            await PanelArchive.require_archive_confirmation(archive,11,22,-1002,{})
+        await PanelArchive.require_archive_confirmation(archive,11,22,-1002,{'authorized':True})
+        self.assertEqual(archive.s.repo.pool.fetchval.await_count,1)

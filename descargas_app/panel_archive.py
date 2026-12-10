@@ -202,6 +202,14 @@ class PanelArchive:
         return int(await self.s.repo.pool.fetchval("""SELECT COALESCE(sum(i.size),0) FROM descarga_panel_archive_items i
             JOIN descarga_panel_archive_sources a ON a.id=i.archive_id WHERE a.bot_id=$1""",self.s.bot_id) or 0)
 
+    async def require_archive_confirmation(self,actor,uid,source,data):
+        if data.get('authorized') is True:return
+        # An existing source was registered only after explicit confirmation.
+        # Reuse that decision only for the same bot, actor, account and source.
+        confirmed=await self.s.repo.pool.fetchval("""SELECT 1 FROM descarga_panel_archive_sources
+            WHERE bot_id=$1 AND actor=$2 AND uid=$3 AND source=$4""",self.s.bot_id,actor,uid,source)
+        if not confirmed:raise ValueError('Confirma que tienes autorización para conservar el contenido.')
+
     async def configure(self,actor,data):
         from .web_panel import integer,name,source_id
         self.authorized(actor);await self.schema()
@@ -211,10 +219,10 @@ class PanelArchive:
             row=await self.source_row(actor,existing)
             await self.s.repo.pool.execute("UPDATE descarga_panel_archive_sources SET enabled=FALSE,state='paused',updated=$2 WHERE id=$1",row['id'],time.time())
             return {'ok':True}
-        if data.get('authorized') is not True:raise ValueError('Confirma que tienes autorización para conservar el contenido.')
         uid=integer(data.get('account'));handle=str(data.get('peer',''));packed=self.p.unpack(handle,'peer')
         source=source_id(packed)
         await self.scope(actor,uid,source)
+        await self.require_archive_confirmation(actor,uid,source,data)
         options={k:bool(data.get(k,True)) for k in ('photos','videos','gifs','captions','replies')}
         if not any(options[k] for k in ('photos','videos','gifs')):raise ValueError('Selecciona fotos, videos o GIF.')
         async with self.p.account(actor,uid) as (client,generation):
