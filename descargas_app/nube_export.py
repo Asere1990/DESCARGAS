@@ -4,14 +4,15 @@ This module neither starts Telegram jobs nor changes archive rows, accounts,
 sessions, or delivery queues. Disabled until a destination key is configured.
 """
 import hashlib
-import hmac
 import os
 import re
 import secrets
 import time
 from aiohttp import web
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-DESTINATIONS = {"cubavision": "NUBE_CUBAVISION_KEY", "web-galerias": "NUBE_WEB_GALERIAS_KEY"}
+DESTINATIONS = {"cubavision": "NUBE_CUBAVISION_PUBLIC_KEY", "web-galerias": "NUBE_WEB_GALERIAS_PUBLIC_KEY"}
 GRANT_TTL = 30 * 86400
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"}
 SCHEMA = """
@@ -30,7 +31,7 @@ ON descarga_nube_export_grants(bot_id,actor,archive_id,destination);
 
 def destination_key(destination):
     key = os.getenv(DESTINATIONS.get(destination, ""), "")
-    return key if len(key) >= 48 and key.isascii() else None
+    return key if re.fullmatch(r"[0-9a-f]{64}", key) else None
 
 def grant_digest(token):
     if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
@@ -114,15 +115,41 @@ class NubeExport:
         return web.json_response({"ok": True, "expires": expires}, headers=HEADERS)
 
     def trusted_destination(self, request):
+        # Only a public verification key is stored at the source. A private
+        # destination signing key never leaves its own runtime.
         destination = request.headers.get("X-Nube-Destination", "")
         key = destination_key(destination)
-        supplied = request.headers.get("Authorization", "")
-        if not key or not supplied.isascii() or not hmac.compare_digest(supplied, "Bearer " + key):
+        actor = request.headers.get("X-Nube-Actor", "")
+        stamp = request.headers.get("X-Nube-Time", "")
+        nonce = request.headers.get("X-Nube-Nonce", "")
+        signature = request.headers.get("X-Nube-Signature", "")
+        system = self.archive.storage.system
+        op = request.match_info["op"]
+        method = request.method
+        if (not key or system not in ("datos","descargas")
+                or op not in ("catalog","items","file","thumb")
+                or method not in ("GET","HEAD")
+                or not re.fullmatch(r"[1-9][0-9]{0,18}", actor) or int(actor)>=2**63
+                or not re.fullmatch(r"[0-9]{10}",stamp) or abs(time.time()-int(stamp))>45
+                or not re.fullmatch(r"[0-9a-f]{32}",nonce)
+                or not re.fullmatch(r"[0-9a-f]{128}",signature)):
             raise web.HTTPUnauthorized()
-        raw = request.headers.get("X-Nube-Actor", "")
-        if not re.fullmatch(r"[1-9][0-9]{0,18}", raw) or int(raw) >= 2**63:
+        archive=request.query.get("archive","")
+        before=request.query.get("before","")
+        mid=request.query.get("id","")
+        byte_range=request.headers.get("Range","")
+        if (any(k not in ("archive","before","id") or len(request.query.getall(k))!=1 for k in request.query)
+                or (archive and not re.fullmatch(r"[0-9a-f]{32}",archive))
+                or (before and not re.fullmatch(r"[0-9]{1,10}",before))
+                or (mid and not re.fullmatch(r"[1-9][0-9]{0,9}",mid))
+                or (byte_range and not re.fullmatch(r"bytes=[0-9]+-[0-9]*",byte_range))):
             raise web.HTTPUnauthorized()
-        return destination, int(raw)
+        message="\n".join(("nube-export-v2",system,destination,method,op,actor,stamp,nonce,archive,before,mid,byte_range))
+        try:
+            Ed25519PublicKey.from_public_bytes(bytes.fromhex(key)).verify(bytes.fromhex(signature),message.encode("ascii"))
+        except (InvalidSignature,ValueError):
+            raise web.HTTPUnauthorized() from None
+        return destination, int(actor)
 
     async def catalog(self, destination, actor):
         self.archive.authorized(actor)
