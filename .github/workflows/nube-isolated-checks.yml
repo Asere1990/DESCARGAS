@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install aiohttp
+      - run: python -m pip install aiohttp cryptography
       - run: python -m py_compile descargas_app/nube_export.py descargas_app/web_panel.py
       - run: python -m unittest discover -s tests -p test_nube_export.py -v
       - run: node --check descargas_app/panel_web/app.js
