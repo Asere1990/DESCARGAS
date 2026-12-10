@@ -3043,19 +3043,95 @@ async function panelArchiveGallery(item){
  };
  await load();
 }
+// Saving a backed-up original must never navigate away from the archive dialog.
+let panelArchiveSaveSession=null;
+const PANEL_ARCHIVE_SHARE_LIMIT=64*1024*1024;
+function panelArchiveCancelSave(){
+ const current=panelArchiveSaveSession;panelArchiveSaveSession=null;
+ if(current){current.controller?.abort();current.file=null;}
+}
+function panelArchiveBindSave(save,url,m){
+ panelArchiveCancelSave();
+ const name=m.name||'archivo',expected=Number(m.size)||0;
+ const canShare=typeof navigator.share==='function'&&typeof navigator.canShare==='function'&&typeof File==='function';
+ const supported=canShare&&expected>0&&expected<=PANEL_ARCHIVE_SHARE_LIMIT;
+ const state={controller:null,file:null,loading:false,fallback:!supported,sharing:false};
+ panelArchiveSaveSession=state;
+ const current=()=>panelArchiveSaveSession===state;
+ const label=(value,title)=>{if(current()){save.textContent=value;save.title=title||value;}};
+ const alternative=()=>{state.fallback=true;label('Descargar','Descarga sin cerrar la galería');};
+ const prepare=async()=>{
+  if(!current()||state.loading||state.file||state.fallback)return;
+  state.loading=true;state.controller=new AbortController();
+  label('Preparando…','Preparando el original para Compartir');
+  let reader=null;
+  try{
+   const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:state.controller.signal});
+   if(!response.ok||!response.body?.getReader)throw Error('Archivo no disponible');
+   const declared=Number(response.headers.get('Content-Length'))||0;
+   const mime=(response.headers.get('Content-Type')||m.mime||'').split(';')[0].trim();
+   if((declared&&declared!==expected)||! /^(image|video)\//i.test(mime))throw Error('Archivo no válido');
+   const chunks=[];let total=0;reader=response.body.getReader();
+   for(;;){
+    const {done,value}=await reader.read();if(done)break;
+    if(!current())return;
+    if(!value?.byteLength)continue;
+    total+=value.byteLength;
+    if(total>expected||total>PANEL_ARCHIVE_SHARE_LIMIT)throw Error('Archivo demasiado grande');
+    chunks.push(value);
+   }
+   if(total!==expected)throw Error('Archivo incompleto');
+   const file=new File(chunks,name,{type:mime,lastModified:Date.now()});
+   if(!current())return;
+   if(!navigator.canShare({files:[file]}))throw Error('Compartir no disponible');
+   state.file=file;label('Guardar','Guardar o compartir el original');
+  }catch(error){
+   if(current()&&error?.name!=='AbortError')alternative();
+  }finally{
+   if(reader){try{await reader.cancel();}catch{}try{reader.releaseLock();}catch{}}
+   state.loading=false;state.controller=null;
+  }
+ };
+ save.onclick=event=>{
+  event.preventDefault();
+  if(!current()||state.sharing)return;
+  if(state.fallback){
+   // Reuse the existing private, same-origin native download path.
+   const link=el('a');link.href=url+'&download=1';link.download=name;
+   link.target=panelDownloadFrame();link.style.display='none';
+   document.body.append(link);try{link.click();}finally{link.remove();}
+   return;
+  }
+  if(!state.file){void prepare();return;}
+  // Do not await a network request before sharing: iOS needs this tap.
+  state.sharing=true;
+  try{
+   Promise.resolve(navigator.share({files:[state.file]})).then(()=>{
+    label('Guardar','Puedes guardar el original nuevamente');
+   }).catch(error=>{
+    if(error?.name==='AbortError')label('Guardar','Compartir cancelado; puedes intentarlo otra vez');
+    else if(current())alternative();
+   }).finally(()=>{state.sharing=false;});
+  }catch(error){state.sharing=false;if(error?.name!=='AbortError')alternative();}
+ };
+ label('Guardar','Guardar sin salir de la galería');
+ // Only the currently opened small photo is prepared in advance; videos
+ // start on request and large files use the native streaming download.
+ if(supported&&m.kind==='photo'&&expected<=16*1024*1024)void prepare();
+}
 async function panelArchiveOpenMedia(item,m){
  if(!panelArchiveViewer){
   const d=el('dialog');d.id='panel-archive-viewer';d.className='panel-archive-viewer';
   const header=el('header');const close=panelArchiveButton('‹',()=>d.close(),'icon');close.setAttribute('aria-label','Cerrar archivo');
   const title=el('strong');title.id='panel-archive-viewer-title';
-  const save=el('a','Guardar');save.id='panel-archive-viewer-save';save.className='panel-archive-save';header.append(close,title,save);
+  const save=el('button','Guardar');save.type='button';save.id='panel-archive-viewer-save';save.className='panel-archive-save';header.append(close,title,save);
   const content=el('div');content.id='panel-archive-media';
   const detail=el('details');detail.className='panel-archive-caption';detail.append(el('summary','Caption y replies'));const text=el('div');text.id='panel-archive-caption-text';detail.append(text);
-  d.append(header,content,detail);document.body.append(d);d.addEventListener('close',()=>{$('panel-archive-media').replaceChildren();$('panel-archive-caption-text').replaceChildren();});panelArchiveViewer=d;
+  d.append(header,content,detail);document.body.append(d);d.addEventListener('close',()=>{panelArchiveCancelSave();$('panel-archive-media').replaceChildren();$('panel-archive-caption-text').replaceChildren();});panelArchiveViewer=d;
  }
  const d=panelArchiveViewer,body=$('panel-archive-media'),detail=$('panel-archive-caption-text');
  $('panel-archive-viewer-title').textContent=new Date(m.date*1000).toLocaleDateString('es');
- const url=panelArchiveUrl('archive-file',item.id,m.id);$('panel-archive-viewer-save').href=url+'&download=1';$('panel-archive-viewer-save').download=m.name||'archivo';
+ const url=panelArchiveUrl('archive-file',item.id,m.id);panelArchiveBindSave($('panel-archive-viewer-save'),url,m);
  const visual=el(m.mime?.startsWith('video/')?'video':'img');if(visual.tagName==='VIDEO'){visual.controls=true;visual.playsInline=true;visual.preload='metadata';}else visual.alt=m.caption||m.name||'Foto';visual.src=url;
  body.replaceChildren(visual);detail.replaceChildren(el('p',m.caption||'Sin caption'));if(!d.open)d.showModal();
  let offset=0;
