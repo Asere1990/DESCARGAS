@@ -62,8 +62,7 @@ class Records(unittest.TestCase):
 
 class Access(unittest.IsolatedAsyncioTestCase):
     async def test_unprivileged_denied_even_config(self):
-        from aiohttp import web
-        with self.assertRaises(web.HTTPForbidden):
+        with self.assertRaises(module.web.HTTPForbidden):
             await module.operation(MagicMock(),99,"admin-nube-config",{})
     async def test_disabled_config_no_db(self):
         g=MagicMock()
