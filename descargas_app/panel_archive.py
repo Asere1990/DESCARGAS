@@ -175,7 +175,9 @@ class PanelArchive:
         self.authorized(actor);await self.schema()
         rows=await self.s.repo.pool.fetch("""
             SELECT a.*,COALESCE(t.files,0) AS files,COALESCE(t.photos,0) AS photos,
-                COALESCE(t.videos,0) AS videos,COALESCE(t.gifs,0) AS gifs,COALESCE(t.bytes,0) AS bytes
+                COALESCE(t.videos,0) AS videos,COALESCE(t.gifs,0) AS gifs,COALESCE(t.bytes,0) AS bytes,
+                COALESCE((SELECT max(w.next_run) FROM descarga_panel_archive_sources w
+                    WHERE w.bot_id=a.bot_id AND w.uid=a.uid AND w.state='waiting'),0) AS telegram_wait_until
             FROM descarga_panel_archive_sources a LEFT JOIN LATERAL (
                 SELECT count(*) AS files,count(*) FILTER(WHERE kind='photo') AS photos,
                  count(*) FILTER(WHERE kind='video') AS videos,count(*) FILTER(WHERE kind='gif') AS gifs,
@@ -191,9 +193,10 @@ class PanelArchive:
                 'name':data['name'],'kind':data['kind'],'options':data['options'],'enabled':row['enabled'],
                 'state':row['state'],'history_done':row['history_done'],'scanned':row['scanned'],
                 'skipped':row['skipped'],'updated':row['updated'],'last_error':row['last_error'],
+                'next_run':row['next_run'],'telegram_wait_until':row['telegram_wait_until'],
                 **{k:int(row[k]) for k in ('files','photos','videos','gifs','bytes')}})
         total=await self.used()
-        return {'items':items,'bytes':total,'limit':self.limit}
+        return {'items':items,'bytes':total,'limit':self.limit,'server_time':time.time()}
 
     async def used(self):
         return int(await self.s.repo.pool.fetchval("""SELECT COALESCE(sum(i.size),0) FROM descarga_panel_archive_items i

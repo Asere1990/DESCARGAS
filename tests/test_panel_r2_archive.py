@@ -203,3 +203,19 @@ class ArchiveBatchTests(unittest.IsolatedAsyncioTestCase):
         client.put.assert_awaited_once()
         await backup.put('a'*32,path,raw,immutable=True)
         self.assertEqual(client.get.await_count,2)
+
+
+class ArchiveCountdownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_listing_uses_persisted_retry_time_and_server_clock(self):
+        from descargas_app.panel_archive import PanelArchive
+        row={'id':'a'*32,'uid':2,'source':-1001,'payload':{'name':'Grupo autorizado','kind':'group','options':{}},
+             'enabled':True,'state':'waiting','history_done':False,'scanned':12,'skipped':1,'updated':1000,
+             'last_error':'','next_run':1120,'telegram_wait_until':1150,'files':11,'photos':10,'videos':1,'gifs':0,'bytes':123}
+        archive=N(s=N(bot_id=1,repo=N(decode=lambda x:x,pool=N(fetch=AsyncMock(return_value=[row])))),
+             authorized=lambda actor:None,schema=AsyncMock(),scope=AsyncMock(),used=AsyncMock(return_value=123),limit=1000000)
+        with patch('descargas_app.panel_archive.time.time',return_value=1010):
+            result=await PanelArchive.listing(archive,1)
+        self.assertEqual(result['server_time'],1010)
+        self.assertEqual(result['items'][0]['next_run'],1120)
+        self.assertEqual(result['items'][0]['telegram_wait_until'],1150)
+        archive.scope.assert_awaited_once_with(1,2,-1001)
