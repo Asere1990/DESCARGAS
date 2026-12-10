@@ -3004,6 +3004,18 @@ async function panelArchiveList(){
  await draw();
 }
 function panelArchiveUrl(op,id,mid){return base+'/api/'+op+'?id='+encodeURIComponent(id)+'&message='+encodeURIComponent(mid);}
+function panelNubeExportControls(item){
+ const root=el('details');root.className='panel-archive-card';
+ root.append(el('summary','Autorizar importación a galerías'));
+ root.append(el('p','Solo autoriza material propio o con permiso expreso de publicación. El permiso dura 30 días y puede revocarse sin eliminar el respaldo.'));
+ const target=el('select');for(const [id,title] of [['cubavision','CUBAVISIÓN'],['web-galerias','Web Galerías']]){const o=el('option',title);o.value=id;target.append(o);}
+ const check=el('input');check.type='checkbox';const label=el('label');label.append(check,document.createTextNode(' Confirmo que tengo permiso de publicar estos archivos en la galería seleccionada.'));
+ const state=el('p');state.setAttribute('role','status');
+ const allow=panelArchiveButton('Autorizar',async()=>{if(!check.checked)return;allow.disabled=true;try{const result=await api('nube-export-create',{archive:item.id,destination:target.value,publication_authorized:true});if(result.ok!==true)throw Error('No se confirmó el permiso.');state.textContent='Autorizado hasta '+new Date(result.expires*1000).toLocaleDateString('es')+'.';check.checked=false;}finally{allow.disabled=!check.checked;}});
+ allow.disabled=true;check.onchange=()=>{allow.disabled=!check.checked;};
+ const revoke=panelArchiveButton('Revocar permiso',async()=>{if(!confirm('¿Revocar futuras importaciones? Los archivos ya incorporados no se borran.'))return;await api('nube-export-revoke',{archive:item.id,destination:target.value});state.textContent='Permiso revocado.';});
+ root.append(target,label,allow,revoke,state);return root;
+}
 async function panelArchiveGallery(item){
  clearTimeout(panelArchivePoll);const box=panelArchiveModal(item.name),serial=++panelArchiveLoadSerial;
  const toolbar=el('div');toolbar.className='panel-archive-toolbar';toolbar.append(panelArchiveButton('‹ Nube',panelArchiveList));
@@ -3011,7 +3023,7 @@ async function panelArchiveGallery(item){
  for(const n of [3,5,10])toolbar.append(panelArchiveButton(String(n),()=>grid.style.setProperty('--archive-cols',String(n))));
  const state=el('p');state.className='panel-archive-status';panelArchiveBindStatus(state,item,'gallery');panelArchiveScheduleStatus(serial);
  const more=panelArchiveButton('Cargar más',()=>load(),'panel-archive-primary');
- box.append(toolbar,state,grid,more);
+ box.append(toolbar,state,panelNubeExportControls(item),grid,more);
  let cursor=0,busy=false,done=false;
  const load=async()=>{
   if(busy||done||serial!==panelArchiveLoadSerial)return;busy=true;more.disabled=true;
