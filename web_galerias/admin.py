@@ -106,6 +106,9 @@ async def admin_op(g,uid,op,data):
     if op in ("admin-bot-feed-set", "admin-bot-feed-remove"):
         from . import bot_feed
         return await bot_feed.route_operation(g,uid,op,data)
+    if op.startswith("admin-nube-"):
+        from . import nube_import
+        return await nube_import.operation(g,uid,op,data)
     if op.startswith("admin-manual-"):
         from . import manual_upload
         return await manual_upload.operation(g,uid,op,data)
