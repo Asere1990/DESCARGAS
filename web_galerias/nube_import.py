@@ -279,7 +279,8 @@ async def scan(g, client, job):
             if rows:
                 await conn.executemany("""
                     INSERT INTO wg_nube_items(job,mid,meta,state,error)
-                    VALUES($1,$2,$3::jsonb,$4,$5) ON CONFLICT(job,mid) DO NOTHING
+                    VALUES($1,$2,$3::jsonb,$4,$5) ON CONFLICT(job,mid) DO UPDATE SET
+                    meta=EXCLUDED.meta WHERE wg_nube_items.state='pending' AND EXCLUDED.state='pending'
                 """,rows)
             await conn.execute("""
                 UPDATE wg_nube_jobs SET cursor=$3,scan_due=$4 WHERE id=$1 AND lease=$2
