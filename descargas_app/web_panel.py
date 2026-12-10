@@ -607,6 +607,8 @@ class TelegramPanel:
             uid=integer(request.query.get('account')) if op in ('purchases','purchase-media','purchase-thumb','saved-chat','account-status','contact.vcf','accounts-search','chats','messages','gallery','member-list','gallery-count','chat-counts','media','thumb','avatar','account-profile','account-avatar','permissions','administrators','user-info','group-details','context','global-search','folders','topics','scheduled','library','library-thumb','events','changes','emoji') else None
             if op=='events' and request.method=='GET':return await self.live.stream(request,session,uid,request.query.get('peer',''))
             if op=='me' and request.method=='GET':return web.json_response({'actor':str(actor),'csrf':session['csrf'],'reviewer':reviewer(actor),'admin':police(actor),'zip_limit':10 if reviewer(actor) else 500,'archive_enabled':self.panel_storage.ready and police(actor)},headers=HEADERS)
+            if op in ('nube-export-create','nube-export-revoke'):
+                return await self.nube_export.panel_action(request,actor,op)
             if op in ('archive-list','archive-configure','archive-items','archive-replies','archive-file','archive-thumb'):
                 return await self.panel_archive.handle(request,actor,op)
             if op=='logout' and post:
@@ -770,4 +772,6 @@ def mount_panel(app,service):
         app.router.add_get(prefix,index);app.router.add_get(prefix+'/',index)
         app.router.add_get(prefix+'/manifest.webmanifest',manifest)
         app.router.add_get(prefix+'/assets/{name}',asset);app.router.add_route('*',prefix+'/api/{op}',panel.handle)
+    from .nube_export import mount_nube_export
+    panel.nube_export=mount_nube_export(app,panel)
     return panel
