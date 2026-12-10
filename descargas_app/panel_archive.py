@@ -3,7 +3,10 @@ import asyncio
 import logging
 import os
 import re
+import shutil
+import tempfile
 import time
+from pathlib import Path
 import uuid
 from datetime import datetime
 from contextlib import suppress
@@ -17,6 +20,53 @@ from .protected import sources as protected_sources
 from .panel_storage import digest,safe_thumbnail_key
 
 LOG=logging.getLogger(__name__)
+
+class ArchiveTransferError(RuntimeError):
+    pass
+
+async def download_original(client,message,limit,check,foreground,storage,key,mime):
+    """Use the same original-media downloader as normal bot deliveries.
+    Spool only one original to a private temporary file, never to memory.
+    Do not publish to R2 until Telegram confirms a complete download.
+    """
+    with tempfile.TemporaryDirectory(prefix='panel-archive-') as directory:
+        expected=int(getattr(getattr(message,'file',None),'size',0) or 0)
+        if expected and expected>limit:raise OverflowError('Límite R2 alcanzado.')
+        if shutil.disk_usage(directory).free<min(limit,expected or 512*1024*1024)+256*1024*1024:
+            raise ArchiveTransferError('Espacio temporal insuficiente.')
+        target=Path(directory)/'original.bin'
+        reported=0
+        async def progress(received,total):
+            nonlocal reported
+            if total and total>0:reported=int(total)
+            if received>limit or (reported and reported>limit):raise OverflowError('Límite R2 alcanzado.')
+            await foreground()
+            await asyncio.sleep(.04)
+        await check()
+        try:
+            result=await client.download_media(message,file=str(target),progress_callback=progress)
+        except (errors.RPCError,OverflowError,asyncio.CancelledError):raise
+        except Exception as exc:raise ArchiveTransferError('Descarga original de Telegram incompleta.') from exc
+        if not result or not target.is_file():raise ArchiveTransferError('Telegram no entregó el archivo original.')
+        size=target.stat().st_size
+        # The library's actual chosen photo size is authoritative; document size is exact.
+        document_size=int(getattr(getattr(message,'document',None),'size',0) or 0)
+        exact=document_size or reported or expected
+        if not size or (exact and size!=exact):raise ArchiveTransferError('Telegram entregó un tamaño incompleto.')
+        if size>limit:raise OverflowError('Límite R2 alcanzado.')
+        await check()
+        async def chunks():
+            with target.open('rb') as stream:
+                while True:
+                    chunk=await asyncio.to_thread(stream.read,262144)
+                    if not chunk:break
+                    await foreground()
+                    yield chunk
+        try:
+            return await storage.upload(key,mime,chunks(),limit,expected=size)
+        except (OverflowError,asyncio.CancelledError):raise
+        except Exception as exc:raise ArchiveTransferError('No se confirmó la subida a R2.') from exc
+
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS descarga_panel_archive_sources(
  id TEXT PRIMARY KEY, bot_id BIGINT NOT NULL, actor BIGINT NOT NULL, uid BIGINT NOT NULL,
@@ -27,6 +77,7 @@ CREATE TABLE IF NOT EXISTS descarga_panel_archive_sources(
  updated DOUBLE PRECISION NOT NULL,next_run DOUBLE PRECISION NOT NULL DEFAULT 0,
  UNIQUE(bot_id,actor,uid,source)
 );
+ALTER TABLE descarga_panel_archive_sources ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS descarga_panel_archive_due ON descarga_panel_archive_sources(bot_id,enabled,next_run);
 CREATE TABLE IF NOT EXISTS descarga_panel_archive_items(
  archive_id TEXT NOT NULL REFERENCES descarga_panel_archive_sources(id),mid BIGINT NOT NULL,
@@ -65,7 +116,7 @@ class PanelArchive:
     def __init__(self,panel):
         self.p=panel;self.s=panel.s;self.storage=panel.panel_storage;self.task=None;self.schema_ready=False
         self.limit=max(1,min(2_000_000_000_000,int(os.getenv('PANEL_ARCHIVE_LIMIT_BYTES','1000000000000'))))
-        self.running=None
+        self.running=None;self.archive_phase='preparing'
 
     async def start(self,app):
         if self.storage.ready:self.task=asyncio.create_task(self.loop())
@@ -134,7 +185,7 @@ class PanelArchive:
             items.append({'id':row['id'],'account':str(row['uid']),'source':str(row['source']),
                 'name':data['name'],'kind':data['kind'],'options':data['options'],'enabled':row['enabled'],
                 'state':row['state'],'history_done':row['history_done'],'scanned':row['scanned'],
-                'skipped':row['skipped'],'updated':row['updated'],
+                'skipped':row['skipped'],'updated':row['updated'],'last_error':row['last_error'],
                 **{k:int(row[k]) for k in ('files','photos','videos','gifs','bytes')}})
         total=await self.used()
         return {'items':items,'bytes':total,'limit':self.limit}
@@ -223,9 +274,9 @@ class PanelArchive:
             except ConnectionResetError:pass
             return response
 
-    async def state(self,archive_id,state,delay=15):
-        await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET state=CASE WHEN enabled THEN $2 ELSE \'paused\' END,updated=$3,next_run=$4 WHERE id=$1',
-            archive_id,state,time.time(),time.time()+delay)
+    async def state(self,archive_id,state,delay=15,detail=''):
+        await self.s.repo.pool.execute("UPDATE descarga_panel_archive_sources SET state=CASE WHEN enabled THEN $2 ELSE 'paused' END,updated=$3,next_run=$4,last_error=$5 WHERE id=$1",
+            archive_id,state,time.time(),time.time()+delay,detail[:240])
 
     async def foreground(self):
         # Reserve capacity for existing panel requests. Never request handoff of the live listener.
@@ -259,17 +310,16 @@ class PanelArchive:
             remaining=self.limit-await self.used()
             doc=getattr(m,'document',None);expected=int(getattr(doc,'size',0) or getattr(getattr(m,'file',None),'size',0) or 0) or None
             if remaining<=0 or (expected and expected>remaining):raise OverflowError('Límite R2 alcanzado.')
-            # Do not retain incomplete or temporary media. An upload is committed only after all bytes arrive.
-            async def chunks():
-                async for chunk in client.iter_download(m.media,request_size=262144,chunk_size=262144):
-                    await self.foreground()
-                    # Low-priority lane; bound throughput and never acquire the download/session lock.
-                    await asyncio.sleep(.06)
-                    yield bytes(chunk)
+            # Do not retain incomplete, protected or temporary media.
             await self.still_enabled(row)
-            existing=await self.storage.size('archive',key)
+            try:
+                existing=await self.storage.size('archive',key)
+            except (httpx.HTTPError,ValueError) as exc:
+                raise ArchiveTransferError('No se pudo consultar el objeto en R2.') from exc
             if existing and expected and existing==expected and existing<=remaining:size=existing
-            else:size=await self.storage.upload(key,info['mime'],chunks(),min(remaining,4*1024**3),expected=expected)
+            else:
+                size=await download_original(client,m,min(remaining,4*1024**3),
+                    lambda:self.still_enabled(row),self.foreground,self.storage,key,info['mime'])
             await self.still_enabled(row)
             thumb_key=safe_thumbnail_key(self.s,row['uid'],row['generation'],row['source'],entity,m,info) or digest('archive-thumb-v1',key)
             if thumb_key:
@@ -332,12 +382,16 @@ class PanelArchive:
     async def step(self,row):
         data=self.s.repo.decode(row['payload']);actor,uid=row['actor'],row['uid'];marker=ACTOR.set(actor)
         try:
+            self.archive_phase='validar cuenta'
             await self.still_enabled(row);await self.foreground()
+            self.archive_phase='conectar Telegram'
             async with asyncio.timeout(900),connected_parallel(self.s,uid) as client:
                 client.flood_sleep_threshold=0
                 if hasattr(client,'set_receive_updates'):await client.set_receive_updates(False)
+                self.archive_phase='validar origen'
                 entity=await self.p.target(actor,uid,row['generation'],client,data['handle'])
                 await self.member(actor,uid,row['source'],client,entity)
+                self.archive_phase='leer historial'
                 await self.state(row['id'],'syncing',30)
                 # Give new arrivals precedence. Check a bounded associated-comment page between historical slices.
                 new=await client.get_messages(entity,min_id=row['highwater'],reverse=True,limit=24)
@@ -353,6 +407,7 @@ class PanelArchive:
                     await self.state(row['id'],'current',15);return
                 for m in rows:
                     await self.still_enabled(row);await self.foreground()
+                    self.archive_phase='guardar archivo'
                     saved=await self.item(row,data,client,entity,m)
                     field='highwater' if forward else 'history_before'
                     await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET '+field+'=$2,scanned=scanned+1,skipped=skipped+$3 WHERE id=$1',
@@ -376,10 +431,23 @@ class PanelArchive:
                         try:await self.step(row)
                         except OverflowError:await self.state(row['id'],'limit',300)
                         except errors.FloodWaitError as e:await self.state(row['id'],'waiting',max(30,e.seconds+5))
-                        except (web.HTTPForbidden,errors.ChannelPrivateError,ValueError):await self.state(row['id'],'unavailable',180)
-                        except Exception:
-                            LOG.warning('Archive slice delayed; no existing session or job was modified')
-                            await self.state(row['id'],'retry',60)
+                        except (web.HTTPForbidden,errors.ChannelPrivateError) as exc:
+                            await self.state(row['id'],'unavailable',180,'Acceso no disponible: '+self.archive_phase+' ('+type(exc).__name__+').')
+                        except ArchiveTransferError as exc:
+                            LOG.warning('Archive transfer delayed (%s)',type(exc.__cause__ or exc).__name__)
+                            await self.state(row['id'],'retry',30,str(exc))
+                        except ValueError as exc:
+                            # Only fixed, non-sensitive access messages are shown to the owner.
+                            allowed=('Origen protegido o no autorizado para respaldo.','El grupo o canal no permite este respaldo.',
+                                'La cuenta vinculada debe seguir teniendo acceso autorizado al grupo o canal.','El origen tiene /lock.',
+                                'El origen tiene una restricción de descarga.','Cuenta no disponible.','Respaldo pausado.',
+                                'El chat no corresponde a esta cuenta. Abre su lista otra vez.',
+                                'El respaldo de una cuenta de otro titular requiere autorización específica de archivo, no solo permiso de revisión.')
+                            detail=str(exc) if str(exc) in allowed else self.archive_phase+' ('+type(exc).__name__+').'
+                            await self.state(row['id'],'unavailable' if self.archive_phase in ('validar cuenta','conectar Telegram','validar origen') else 'retry',90,detail)
+                        except Exception as exc:
+                            LOG.warning('Archive slice delayed (%s, %s)',self.archive_phase,type(exc).__name__)
+                            await self.state(row['id'],'retry',60,self.archive_phase+' ('+type(exc).__name__+').')
                     finally:await lock.execute('SELECT pg_advisory_unlock(9158,hashtext($1))',row['id'])
             except asyncio.CancelledError:raise
             except Exception:LOG.warning('Archive scheduler delayed');await asyncio.sleep(10)
