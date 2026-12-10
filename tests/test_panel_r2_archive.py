@@ -89,3 +89,35 @@ class ArchiveMembershipTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,'Origen protegido'):
             await PanelArchive.member(archive,1,2,-1001,client,N())
         client.get_permissions.assert_not_awaited()
+
+
+class OriginalDownloadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_original_uses_normal_download_and_validates_real_size(self):
+        from pathlib import Path
+        from descargas_app.panel_archive import download_original
+        media=N(file=N(size=7),document=None)
+        async def download(message,file,progress_callback):
+            self.assertIs(message,media)
+            Path(file).write_bytes(b'original')
+            await progress_callback(8,8)
+            return file
+        async def upload(key,mime,chunks,limit,expected):
+            self.assertEqual(expected,8)
+            self.assertEqual(b''.join([c async for c in chunks]),b'original')
+            return 8
+        client=N(download_media=AsyncMock(side_effect=download))
+        storage=N(upload=AsyncMock(side_effect=upload))
+        self.assertEqual(await download_original(client,media,100,AsyncMock(),AsyncMock(),storage,'test','image/jpeg'),8)
+        client.download_media.assert_awaited_once()
+    async def test_incomplete_original_is_not_uploaded(self):
+        from pathlib import Path
+        from descargas_app.panel_archive import download_original,ArchiveTransferError
+        media=N(file=N(size=8),document=N(size=8))
+        async def download(message,file,progress_callback):
+            Path(file).write_bytes(b'bad')
+            await progress_callback(3,8)
+            return file
+        storage=N(upload=AsyncMock())
+        with self.assertRaises(ArchiveTransferError):
+            await download_original(N(download_media=download),media,100,AsyncMock(),AsyncMock(),storage,'test','video/mp4')
+        storage.upload.assert_not_awaited()

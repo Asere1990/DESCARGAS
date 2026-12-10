@@ -2904,7 +2904,7 @@ async function panelArchiveList(){
   if(!result.items.length)box.append(el('p','Todavía no hay respaldos. Abre un grupo o canal y pulsa la nube para activarlo.'));
   for(const item of result.items){
    const card=el('div');card.className='panel-archive-card';
-   const title=el('strong',item.name);const detail=el('small',(panelArchiveLabels[item.state]||item.state)+' · '+(item.history_done?'Historial revisado':'Historial en progreso'));
+   const title=el('strong',item.name);const detail=el('small',(panelArchiveLabels[item.state]||item.state)+' · '+(item.history_done?'Historial revisado':'Historial en progreso')+(item.last_error?' · '+item.last_error:''));
    const counts=el('small',item.photos+' fotos · '+item.videos+' videos · '+item.gifs+' GIF · '+panelArchiveBytes(item.bytes));
    const scan=el('small',item.scanned+' mensajes revisados');const actions=el('div');actions.className='panel-archive-actions';
    actions.append(panelArchiveButton('Abrir galería',()=>panelArchiveGallery(item),'panel-archive-primary'));
