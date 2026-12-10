@@ -1,4 +1,7 @@
 import importlib.util
+import base64
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import sys
 import types
 from pathlib import Path
@@ -50,11 +53,16 @@ class Records(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.record({"id":1,**bad})
     def test_no_redirect_or_untrusted_origin(self):
-        with patch.dict("os.environ",{"NUBE_DATOS_KEY":"a"*48},clear=True):
+        key=Ed25519PrivateKey.generate()
+        private=base64.b64encode(key.private_bytes(serialization.Encoding.DER,serialization.PrivateFormat.PKCS8,serialization.NoEncryption())).decode()
+        with patch.dict("os.environ",{"NUBE_SIGNING_KEY":private},clear=True):
             url,kw=module.request_args("datos",42,"file",archive="b"*32,id="2")
             self.assertEqual(url,"https://only.cubanas.net/nube/v1/file")
             self.assertEqual(kw["headers"]["X-Nube-Actor"],"42")
             self.assertEqual(kw["headers"]["X-Nube-Destination"],"web-galerias")
+            h=kw["headers"]
+            msg="\n".join(("nube-export-v2","datos","web-galerias","GET","file","42",h["X-Nube-Time"],h["X-Nube-Nonce"],"b"*32,"","2",""))
+            key.public_key().verify(bytes.fromhex(h["X-Nube-Signature"]),msg.encode())
     def test_denied(self):
         r=MagicMock();r.status_code=403
         with self.assertRaises(module.SourceDenied):
