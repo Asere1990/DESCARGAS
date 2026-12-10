@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install aiohttp httpx
+      - run: python -m pip install aiohttp httpx cryptography
       - run: python -m py_compile web_galerias/nube_import.py web_galerias/app.py web_galerias/admin.py
       - run: python -m unittest discover -s tests -p test_wg_nube_import.py -v
       - run: node --check web_galerias/nube-admin.js
