@@ -4,6 +4,8 @@ No Telegram session, chat, archive queue or existing gallery synchronization
 is modified. Disabled by default. Only complete, verified media is indexed.
 """
 import asyncio
+import base64
+import secrets
 import hashlib
 import json
 import logging
@@ -14,12 +16,13 @@ import uuid
 
 import httpx
 from aiohttp import web
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from . import manual_upload
 from .permissions import is_admin
 
 LOG = logging.getLogger("wg-nube")
 ORIGINS = {"datos": "https://only.cubanas.net", "descargas": "https://descargas-eu1x.onrender.com"}
-KEYS = {"datos": "NUBE_DATOS_KEY", "descargas": "NUBE_DESCARGAS_KEY"}
 MIMES = {"image/jpeg": ("photo", ".jpg"), "image/png": ("photo", ".png"),
          "image/webp": ("photo", ".webp"), "video/mp4": ("video", ".mp4"),
          "video/webm": ("video", ".webm"), "video/quicktime": ("video", ".mov")}
@@ -57,10 +60,15 @@ def enabled():
     return os.getenv("NUBE_ENABLED") == "1"
 
 def source_key(system):
-    k = os.getenv(KEYS.get(system, ""), "")
-    if system not in ORIGINS or len(k) < 48 or not k.isascii():
-        raise web.HTTPServiceUnavailable(text="Origen NUBE no configurado.")
-    return k
+    if system not in ORIGINS:
+        raise web.HTTPBadRequest(text="Origen NUBE inválido.")
+    try:
+        key=serialization.load_der_private_key(base64.b64decode(os.getenv("NUBE_SIGNING_KEY",""),validate=True),password=None)
+        if not isinstance(key,Ed25519PrivateKey):
+            raise ValueError()
+        return key
+    except (ValueError,TypeError):
+        raise web.HTTPServiceUnavailable(text="Firma NUBE no configurada.") from None
 
 def valid_archive(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{32}", value) is not None
@@ -111,10 +119,17 @@ async def schema(g):
         await g.db().execute(SCHEMA)
         g._nube_schema_ready = True
 
-def request_args(system, actor, op, **params):
+def request_args(system, actor, op, method="GET", **params):
+    key=source_key(system)
+    stamp=str(int(time.time()))
+    nonce=secrets.token_hex(16)
+    actor=str(actor)
+    message="\n".join(("nube-export-v2",system,"web-galerias",method,op,actor,stamp,nonce,
+                       str(params.get("archive","")),str(params.get("before","")),str(params.get("id","")),""))
+    signature=key.sign(message.encode("ascii")).hex()
     return ORIGINS[system] + "/nube/v1/" + op, {
-        "params": params, "headers": {"Authorization": "Bearer " + source_key(system),
-        "X-Nube-Destination": "web-galerias", "X-Nube-Actor": str(actor),
+        "params": params, "headers": {"X-Nube-Destination": "web-galerias", "X-Nube-Actor": actor,
+        "X-Nube-Time":stamp,"X-Nube-Nonce":nonce,"X-Nube-Signature":signature,
         "Accept-Encoding": "identity"}}
 
 def check_response(r):
@@ -292,13 +307,14 @@ async def copy(g, client, job, row):
     m=item["meta"]
     file_key,thumb_key=keys(job,item)
     await renew(g,job)
-    u,kw=request_args(job["system"],job["actor"],"file",archive=job["archive"],id=str(item["mid"]))
+    u,kw=request_args(job["system"],job["actor"],"file",method="HEAD",archive=job["archive"],id=str(item["mid"]))
     # HEAD checks current grant even when the original is already present.
     head=await client.head(u,**kw)
     check_response(head)
     if int(head.headers.get("Content-Length","-1"))!=m["size"]:
         raise ValueError("El tamaño original cambió.")
     if await g.storage.object_size(file_key)!=m["size"]:
+        u,kw=request_args(job["system"],job["actor"],"file",archive=job["archive"],id=str(item["mid"]))
         async with client.stream("GET",u,**kw) as r:
             check_response(r)
             if int(r.headers.get("Content-Length","-1"))!=m["size"]:
@@ -342,7 +358,7 @@ async def copy(g, client, job, row):
             raise ValueError("Miniatura no confirmada.")
     await renew(g,job)
     # Revalidate the source grant immediately before exposing the copy.
-    u,kw=request_args(job["system"],job["actor"],"file",archive=job["archive"],id=str(item["mid"]))
+    u,kw=request_args(job["system"],job["actor"],"file",method="HEAD",archive=job["archive"],id=str(item["mid"]))
     final=await client.head(u,**kw)
     check_response(final)
     if int(final.headers.get("Content-Length","-1"))!=m["size"]:
