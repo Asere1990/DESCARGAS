@@ -1,0 +1,14 @@
+name: Archive save checks
+on:
+  push:
+    branches: [archive-save-ios-20261210]
+jobs:
+  archive-save:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check descargas_app/panel_web/app.js
+      - run: node tests/test_panel_archive_save.cjs
