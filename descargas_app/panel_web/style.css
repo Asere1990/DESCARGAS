@@ -202,3 +202,49 @@
 #browser-enroll-dialog{max-width:430px}
 #browser-enroll-dialog .browser-credentials{padding:0 20px 20px}
 #browser-enroll-dialog .browser-credentials p{font-size:14px;line-height:1.5}
+
+
+/* PANEL COMPACT UI v1 — presentation only; existing account and action controls remain. */
+.conversation>header.panel-compact{min-height:0;padding:6px 12px;gap:8px}
+.conversation>header.panel-compact .avatar{width:38px;height:38px}
+.panel-chat-title{display:flex;align-items:center;gap:5px;width:100%;min-width:0;padding:7px 0;text-align:left;color:inherit}
+.panel-chat-title strong{flex:1;min-width:0}
+.panel-chat-title .panel-chevron{flex:none;color:#0785f7;font-size:13px;transition:transform .15s}
+.panel-chat-title[aria-expanded=true] .panel-chevron{transform:rotate(180deg)}
+.panel-chat-details{flex:none;padding:9px 14px 10px;background:#f3ffead9;border-bottom:1px solid #b8cdb2;display:grid;gap:4px;max-height:35dvh;overflow:auto}
+.panel-chat-details[hidden],.panel-density[hidden],.panel-history-progress[hidden]{display:none!important}
+.panel-chat-details>strong{font-size:14px;overflow-wrap:anywhere}
+.panel-chat-details small{font-size:12px;line-height:1.35;color:#587464;overflow-wrap:anywhere}
+.panel-chat-details #chat-id-row{margin:0}
+#message-tabs.panel-compact-tabs{gap:10px;align-items:center;justify-content:space-between;padding:0 9px}
+#message-tabs.panel-compact-tabs>button{padding:8px 0;white-space:nowrap;font-size:13px}
+.panel-history-nav{display:flex;gap:4px;align-items:center;margin-left:auto}
+#message-tabs .panel-history-nav button{padding:5px 7px;border:0;border-radius:8px;background:#e4f0e1;color:#0875d3;font-size:12px;white-space:nowrap}
+#message-tabs .panel-history-nav button:active{background:#cde4f4}
+.panel-history-progress{flex:none;padding:4px 10px;background:#f3ffea;color:#54725d;font-size:12px;text-align:center}
+.conversation .batch-toolbar{padding:4px 8px;min-height:0;gap:4px}
+.conversation .batch-toolbar button{padding:5px 8px}
+.panel-density{display:flex;align-items:center;gap:1px;padding:2px;border-radius:9px;background:#e5eee1;margin-left:auto;flex:none}
+.conversation .batch-toolbar .panel-density button{min-width:27px;padding:5px 6px;background:transparent;color:#587464;font-size:12px;border-radius:7px}
+.conversation .batch-toolbar .panel-density button[aria-pressed=true]{background:#fff;color:#0785f7;box-shadow:0 1px 3px #304c3020;font-weight:700}
+.conversation .gallery-count{padding:4px 9px;font-size:12px}
+#thread[data-panel-density].gallery{padding:2px;touch-action:pan-y;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+#thread[data-panel-density].gallery .gallery-grid{grid-template-columns:repeat(var(--panel-columns,3),minmax(0,1fr));gap:2px}
+#thread[data-panel-density].gallery .attachment{touch-action:pan-y;border-radius:3px}
+#thread[data-panel-density].gallery .attachment .type{padding:2px 1px;font-size:9px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#thread[data-panel-density="5"].gallery .attachment .type{font-size:8px}
+#thread[data-panel-density="10"].gallery .attachment .type{font-size:7px;padding:1px}
+#thread[data-panel-density="10"].gallery .attachment .duration{font-size:7px;padding:1px 2px}
+#thread[data-panel-density="10"].gallery .attachment .placeholder{font-size:12px}
+#thread[data-panel-density="10"].gallery .attachment.selectable-media::after{font-size:10px;width:14px;height:14px;top:2px;right:2px}
+.conversation .older{padding:7px 14px;margin:4px auto;font-size:12px}
+@media(max-width:700px){
+ .conversation>header.panel-compact{min-height:0;padding:4px 7px 5px;padding-top:max(5px,env(safe-area-inset-top));gap:5px}
+ .conversation>header.panel-compact .icon{width:34px;height:34px;font-size:25px}
+ .conversation>header.panel-compact .avatar{width:35px;height:35px;font-size:15px}
+ .conversation>header.panel-compact .heading strong{font-size:15px}
+ #message-tabs.panel-compact-tabs{gap:7px;padding:0 7px}
+ #message-tabs.panel-compact-tabs>button{font-size:12px}
+ #message-tabs .panel-history-nav button{padding:5px 6px;font-size:11px}
+ .conversation .viewer-note{gap:1px;padding-top:3px;font-size:10px}
+}
