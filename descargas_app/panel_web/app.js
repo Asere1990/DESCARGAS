@@ -2897,12 +2897,16 @@ async function panelArchiveConfigure(){
 async function panelArchiveList(){
  if(!panelArchiveAvailable)return;
  clearTimeout(panelArchivePoll);
- const box=panelArchiveModal('☁ Grupos y canales respaldados'),serial=++panelArchiveLoadSerial;
+ const box=panelArchiveModal('☁ Nube · Grupos y canales'),serial=++panelArchiveLoadSerial;
  const draw=async()=>{
   const result=await panelArchiveRefresh();if(serial!==panelArchiveLoadSerial||!panelArchiveDialog?.open)return;
   box.replaceChildren();const meter=el('p','Almacenamiento: '+panelArchiveBytes(result.bytes)+' / '+panelArchiveBytes(result.limit));meter.className='panel-archive-status';box.append(meter);
   if(!result.items.length)box.append(el('p','Todavía no hay respaldos. Abre un grupo o canal y pulsa la nube para activarlo.'));
-  for(const item of result.items){
+  const active=(result.items||[]).filter(item=>item.enabled),paused=(result.items||[]).filter(item=>!item.enabled);
+  if(active.length)box.append(el('strong','Respaldos activos · '+active.length));
+  else if(paused.length)box.append(el('p','No hay respaldos activos.'));
+  for(const item of [...active,...paused]){
+   if(paused.length&&item===paused[0])box.append(el('strong','Respaldos pausados · '+paused.length));
    const card=el('div');card.className='panel-archive-card';
    const title=el('strong',item.name);const detail=el('small',(panelArchiveLabels[item.state]||item.state)+' · '+(item.history_done?'Historial revisado':'Historial en progreso'));
    const counts=el('small',item.photos+' fotos · '+item.videos+' videos · '+item.gifs+' GIF · '+panelArchiveBytes(item.bytes));
@@ -2918,7 +2922,7 @@ async function panelArchiveList(){
 function panelArchiveUrl(op,id,mid){return base+'/api/'+op+'?id='+encodeURIComponent(id)+'&message='+encodeURIComponent(mid);}
 async function panelArchiveGallery(item){
  clearTimeout(panelArchivePoll);const box=panelArchiveModal(item.name),serial=++panelArchiveLoadSerial;
- const toolbar=el('div');toolbar.className='panel-archive-toolbar';toolbar.append(panelArchiveButton('‹ Respaldados',panelArchiveList));
+ const toolbar=el('div');toolbar.className='panel-archive-toolbar';toolbar.append(panelArchiveButton('‹ Nube',panelArchiveList));
  const grid=el('div');grid.className='panel-archive-grid';grid.style.setProperty('--archive-cols','3');
  for(const n of [3,5,10])toolbar.append(panelArchiveButton(String(n),()=>grid.style.setProperty('--archive-cols',String(n))));
  const state=el('p',(panelArchiveLabels[item.state]||item.state)+' · '+item.files+' archivos respaldados');state.className='panel-archive-status';
@@ -2972,8 +2976,8 @@ function panelArchiveInit(me){
  const header=document.querySelector('.conversation>header');const b=panelArchiveButton('☁',panelArchiveConfigure,'icon panel-archive-toggle');b.id='panel-archive-toggle';b.hidden=true;
  if(header&&$('favorite-toggle'))$('favorite-toggle').after(b);
  const overview=document.querySelector('.accounts .overview-actions'),tools=document.querySelector('.chat-list .panel-tools');
- if(overview)overview.append(panelArchiveButton('☁ Respaldados',panelArchiveList,'panel-archive-list-btn'));
- if(tools)tools.append(panelArchiveButton('☁ Respaldados',panelArchiveList,'text-button'));
+ if(overview){const cloud=panelArchiveButton('☁ Nube',panelArchiveList,'panel-archive-list-btn');cloud.id='cloud-open';if($('favorites-open'))$('favorites-open').after(cloud);else overview.append(cloud);}
+ if(tools){const cloud=panelArchiveButton('☁ Nube',panelArchiveList,'text-button');cloud.id='cloud-folder';if($('favorites-folder'))$('favorites-folder').after(cloud);else tools.append(cloud);}
  new MutationObserver(()=>{panelArchiveSyncButton();}).observe($('chat-title'),{childList:true,characterData:true,subtree:true});
  new MutationObserver(()=>panelArchiveSyncButton()).observe($('workspace'),{attributes:true,attributeFilter:['data-view']});
  panelArchiveRefresh().catch(()=>{});

@@ -18,6 +18,7 @@ from .creator_access import ACTOR,police,require_account,require_source,require_
 from .moderation import authorized,ensure_allowed
 from .protected import sources as protected_sources
 from .panel_storage import digest,safe_thumbnail_key
+from .panel_metadata import PanelMetadataBackup
 
 LOG=logging.getLogger(__name__)
 
@@ -116,12 +117,15 @@ class PanelArchive:
     def __init__(self,panel):
         self.p=panel;self.s=panel.s;self.storage=panel.panel_storage;self.task=None;self.schema_ready=False
         self.limit=max(1,min(2_000_000_000_000,int(os.getenv('PANEL_ARCHIVE_LIMIT_BYTES','1000000000000'))))
-        self.running=None;self.archive_phase='preparing'
+        self.running=None;self.archive_phase='preparing';self.metadata_backup=PanelMetadataBackup(self)
 
     async def start(self,app):
-        if self.storage.ready:self.task=asyncio.create_task(self.loop())
+        if self.storage.ready:
+            self.task=asyncio.create_task(self.loop())
+            await self.metadata_backup.start()
 
     async def stop(self,app):
+        await self.metadata_backup.stop()
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task,return_exceptions=True);self.task=None

@@ -89,3 +89,52 @@ class ArchiveMembershipTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,'Origen protegido'):
             await PanelArchive.member(archive,1,2,-1001,client,N())
         client.get_permissions.assert_not_awaited()
+
+
+class MetadataRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_has_original_references_and_no_session_or_handle(self):
+        from descargas_app.panel_metadata import PanelMetadataBackup
+        archive_id='a'*32
+        row={'id':archive_id,'actor':1,'uid':2,'source':-1001,'payload':{'name':'Grupo autorizado','kind':'group','options':{'photos':True},'handle':'DO NOT EXPORT','session':'DO NOT EXPORT'}}
+        media={'mid':99,'kind':'photo','size':9,'object_key':'f'*64,'thumb_key':None,'payload':{'grouped':999999999999999999,'caption':'Texto','date':1,'name':'foto.jpg','session':'DO NOT EXPORT'}}
+        reply={'target':99,'source':-1001,'mid':100,'payload':{'text':'Respuesta','date':2,'sender':'Autor'}}
+        repo=N(decode=lambda x:x,pool=N(fetch=AsyncMock(side_effect=[[media],[reply]])))
+        arch=N(s=N(repo=repo),storage=N(system='datos'),scope=AsyncMock(),foreground=AsyncMock())
+        job=PanelMetadataBackup(arch)
+        job.put=AsyncMock()
+        await job.snapshot(row)
+        import json
+        calls=job.put.await_args_list
+        self.assertEqual(len(calls),3)
+        items=json.loads(calls[0].args[2])
+        replies=json.loads(calls[1].args[2])
+        manifest=json.loads(calls[2].args[2])
+        self.assertEqual(items['records'][0]['object_key'],'f'*64)
+        self.assertEqual(items['records'][0]['album_id'],'999999999999999999')
+        self.assertEqual(items['records'][0]['caption'],'Texto')
+        self.assertEqual(replies['records'][0]['target_message_id'],'99')
+        self.assertEqual(manifest['name'],'Grupo autorizado')
+        self.assertEqual(manifest['item_pages'],[calls[0].args[1]])
+        self.assertEqual(manifest['reply_pages'],[calls[1].args[1]])
+        self.assertEqual(calls[-1].args[1],'manifest.json')
+        self.assertNotIn('DO NOT EXPORT',str(calls))
+        self.assertEqual(manifest['files'],1)
+    async def test_denied_scope_never_reads_or_uploads(self):
+        from descargas_app.panel_metadata import PanelMetadataBackup
+        repo=N(pool=N(fetch=AsyncMock()))
+        arch=N(s=N(repo=repo),storage=N(system='datos'),scope=AsyncMock(side_effect=ValueError('Denied')),foreground=AsyncMock())
+        job=PanelMetadataBackup(arch);job.put=AsyncMock()
+        with self.assertRaises(ValueError):
+            await job.snapshot({'id':'a'*32,'actor':1,'uid':2,'source':-1001,'payload':{}})
+        repo.pool.fetch.assert_not_awaited()
+        job.put.assert_not_awaited()
+    async def test_failed_page_never_commits_manifest(self):
+        from descargas_app.panel_metadata import PanelMetadataBackup
+        row={'id':'a'*32,'actor':1,'uid':2,'source':-1001,'payload':{'name':'Grupo','kind':'group','options':{}}}
+        media={'mid':1,'kind':'photo','size':1,'object_key':'f'*64,'thumb_key':None,'payload':{}}
+        repo=N(decode=lambda x:x,pool=N(fetch=AsyncMock(return_value=[media])))
+        arch=N(s=N(repo=repo),storage=N(system='datos'),scope=AsyncMock(),foreground=AsyncMock())
+        job=PanelMetadataBackup(arch);job.put=AsyncMock(side_effect=ValueError('R2 failure'))
+        with self.assertRaises(ValueError):await job.snapshot(row)
+        self.assertEqual(job.put.await_count,1)
+        self.assertTrue(job.put.call_args.args[1].startswith('pages/'))
