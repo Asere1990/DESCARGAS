@@ -2399,7 +2399,17 @@ function panelInstallFlow(root){
 let panelNativeReady=false,panelViewerSource=null,panelViewerFlight=null,panelViewerGesture=null,panelViewerNeighbor=null,panelViewerChrome=true,panelViewerZoom={scale:1,x:0,y:0},panelViewerHold=0,panelViewerClickUntil=0,panelViewerMotion=0;
 function panelNativeAlbumLayout(fragment){
  for(const album of fragment.querySelectorAll('.album')){
-  const cells=[...album.children],eligible=cells.length>1&&cells.every(b=>b.querySelectorAll(':scope > .attachment').length===1&&!b.querySelector(':scope > .attachment.audio,:scope > .attachment.document'));
+  // PANEL ALBUM SENDER v4: only deduplicate a genuinely shared sender.
+  const cells=[...album.children].filter(b=>b.classList.contains('bubble'));
+  const existing=album.querySelector(':scope > .panel-album-sender');
+  if(existing)existing.remove();
+  album.classList.remove('panel-album-sender-group');
+  const senders=cells.map(b=>b.querySelector(':scope > .sender')?.textContent?.trim()||'');
+  if(senders.length&&senders[0]&&senders.every(name=>name===senders[0])){
+   const heading=el('div',senders[0]);heading.className='panel-album-sender';
+   album.prepend(heading);album.classList.add('panel-album-sender-group');
+  }
+  const eligible=cells.length>1&&cells.every(b=>b.querySelectorAll(':scope > .attachment').length===1&&!b.querySelector(':scope > .attachment.audio,:scope > .attachment.document'));
   if(!eligible)continue;
   album.classList.add('panel-native-album');album.style.setProperty('--album-cols',String(cells.length===3||cells.length>=5?3:2));
   for(const b of cells){const quote=b.querySelector(':scope > .quote'),tile=b.querySelector(':scope > .attachment');if(quote&&tile)tile.after(quote);b.classList.toggle('panel-album-caption',!!b.querySelector(':scope > .message-text,:scope > .quote,:scope > .poll,:scope > .reactions'));}

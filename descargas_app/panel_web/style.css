@@ -355,3 +355,11 @@
 #thread:not(.gallery) .album.panel-native-album>.bubble>.attachment .duration{bottom:4px;left:4px;right:auto}
 #thread:not(.gallery) .album.panel-native-album>.bubble>.attachment .placeholder{font-size:25px}
 @media(prefers-reduced-motion:reduce){#media-dialog.panel-native-viewer .media-dialog-header{transition:none}}
+
+/* PANEL ALBUM SENDER v4 — one shared sender header; existing per-message data remains. */
+#thread:not(.gallery) .album>.panel-album-sender{
+ grid-column:1 / -1;min-width:0;padding:5px 7px 4px;
+ font-size:13px;font-weight:650;line-height:1.25;color:#388ccb;
+ overflow-wrap:anywhere;background:transparent;
+}
+#thread:not(.gallery) .album.panel-album-sender-group>.bubble>.sender{display:none!important}
