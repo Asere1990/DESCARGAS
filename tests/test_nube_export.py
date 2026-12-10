@@ -3,6 +3,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 from aiohttp import web
+from multidict import MultiDict
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import time
 
 # Load the standalone module without importing the bot runtime.
 spec = importlib.util.spec_from_file_location("nube_export", Path(__file__).resolve().parents[1]/"descargas_app"/"nube_export.py")
@@ -21,8 +24,8 @@ class NubeExportTests(unittest.TestCase):
         with patch.dict("os.environ", {}, clear=True):
             self.assertIsNone(destination_key("cubavision"))
             self.assertIsNone(destination_key("anything"))
-        with patch.dict("os.environ", {"NUBE_CUBAVISION_KEY": "a"*48}, clear=True):
-            self.assertEqual(destination_key("cubavision"), "a"*48)
+        with patch.dict("os.environ", {"NUBE_CUBAVISION_PUBLIC_KEY": "a"*64}, clear=True):
+            self.assertEqual(destination_key("cubavision"), "a"*64)
             self.assertIsNone(destination_key("web-galerias"))
 
     def test_record_does_not_leak_credentials(self):
@@ -71,15 +74,26 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
 
     def test_destination_identity_bound_to_key(self):
         export = self.setup_export()
-        req = MagicMock()
-        req.headers = {"X-Nube-Destination":"cubavision", "Authorization":"Bearer "+"a"*48, "X-Nube-Actor":"42"}
-        with patch.dict("os.environ",{"NUBE_CUBAVISION_KEY":"a"*48},clear=True):
+        export.archive.storage.system="datos"
+        key=Ed25519PrivateKey.generate()
+        public=key.public_key().public_bytes_raw().hex()
+        req=MagicMock()
+        req.method="GET"
+        req.match_info={"op":"catalog"}
+        req.query=MultiDict()
+        stamp=str(int(time.time()))
+        nonce="a"*32
+        message="\n".join(("nube-export-v2","datos","cubavision","GET","catalog","42",stamp,nonce,"","","",""))
+        req.headers={"X-Nube-Destination":"cubavision","X-Nube-Actor":"42",
+                     "X-Nube-Time":stamp,"X-Nube-Nonce":nonce,
+                     "X-Nube-Signature":key.sign(message.encode("ascii")).hex()}
+        with patch.dict("os.environ",{"NUBE_CUBAVISION_PUBLIC_KEY":public},clear=True):
             self.assertEqual(export.trusted_destination(req),("cubavision",42))
-            req.headers["X-Nube-Destination"]="web-galerias"
+            req.headers["X-Nube-Actor"]="43"
             with self.assertRaises(web.HTTPUnauthorized):
                 export.trusted_destination(req)
-            req.headers["X-Nube-Destination"]="cubavision"
-            req.headers["X-Nube-Actor"]="0"
+            req.headers["X-Nube-Actor"]="42"
+            req.headers["X-Nube-Destination"]="web-galerias"
             with self.assertRaises(web.HTTPUnauthorized):
                 export.trusted_destination(req)
 
