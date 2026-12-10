@@ -1,0 +1,19 @@
+name: Panel private R2 and archives
+on:
+  push:
+    branches: [panel-r2-archive-ready]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m compileall -q descargas_app
+      - run: node --check descargas_app/panel_web/app.js
+      - run: python -m unittest discover -s tests -p test_panel_r2_archive.py -v

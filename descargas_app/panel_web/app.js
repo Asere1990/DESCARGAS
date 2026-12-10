@@ -2879,7 +2879,7 @@ async function panelArchiveConfigure(){
  const item=panelArchiveCurrent(),box=panelArchiveModal('Respaldo · '+chat.name),status=el('p',item?(panelArchiveLabels[item.state]||item.state)+' · '+item.files+' archivos · '+panelArchiveBytes(item.bytes):'Selecciona el contenido que quieres conservar.');
  status.className='panel-archive-status';box.append(status);
  if(item)box.append(panelArchiveButton('Ver galería respaldada',()=>panelArchiveGallery(item),'panel-archive-primary'));
- const labels={photos:'Fotos originales',videos:'Videos originales',gifs:'GIF originales',captions:'Captions de los archivos',replies:'Replies directos asociados'};
+ const labels={photos:'Fotos originales',videos:'Videos originales',gifs:'GIF originales',captions:'Captions de los archivos',replies:'Replies y comentarios asociados'};
  const controls={};for(const [key,label] of Object.entries(labels)){
   const row=el('label');row.className='panel-archive-check';
   const check=el('input');check.type='checkbox';check.checked=item?.options?.[key]!==false;controls[key]=check;row.append(el('span',label),check);box.append(row);
@@ -2958,9 +2958,14 @@ async function panelArchiveOpenMedia(item,m){
  const url=panelArchiveUrl('archive-file',item.id,m.id);$('panel-archive-viewer-save').href=url+'&download=1';$('panel-archive-viewer-save').download=m.name||'archivo';
  const visual=el(m.mime?.startsWith('video/')?'video':'img');if(visual.tagName==='VIDEO'){visual.controls=true;visual.playsInline=true;visual.preload='metadata';}else visual.alt=m.caption||m.name||'Foto';visual.src=url;
  body.replaceChildren(visual);detail.replaceChildren(el('p',m.caption||'Sin caption'));if(!d.open)d.showModal();
- const result=await api('archive-replies?id='+encodeURIComponent(item.id)+'&message='+m.id);
- if(!d.open||!body.contains(visual))return;
- for(const reply of result.items||[]){const r=el('div');r.className='panel-archive-reply';r.append(el('strong',reply.sender||'Respuesta'),el('p',reply.text));detail.append(r);}
+ let offset=0;
+ const loadReplies=async()=>{
+  const result=await api('archive-replies?id='+encodeURIComponent(item.id)+'&message='+m.id+'&offset='+offset);
+  if(!d.open||!body.contains(visual))return;
+  for(const reply of result.items||[]){const r=el('div');r.className='panel-archive-reply';r.append(el('strong',reply.sender||'Respuesta'),el('p',reply.text));detail.append(r);}
+  if(result.next!=null){offset=result.next;const more=panelArchiveButton('Más respuestas',async()=>{more.remove();await loadReplies();});detail.append(more);}
+ };
+ await loadReplies();
 }
 function panelArchiveInit(me){
  panelArchiveAvailable=!!me?.archive_enabled&&!!me?.admin;if(!panelArchiveAvailable)return;

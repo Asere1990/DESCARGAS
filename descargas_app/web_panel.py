@@ -480,13 +480,14 @@ class TelegramPanel:
                 from .panel_storage import safe_thumbnail_key
                 cache_key=safe_thumbnail_key(self.s,uid,generation,utils.get_peer_id(entity),entity,m,info,paid_index,purchase)
                 data=await self.panel_storage.thumb(cache_key)
+                cache_hit=bool(data)
                 if not data:
                     data=await client.download_media(m,file=bytes,thumb='m' if getattr(m,'photo',None) else 0)
-                    if data:self.panel_storage.save_thumb(cache_key,data)
                 if not data:return web.Response(status=204,headers=HEADERS)
                 if len(data)>2*1024*1024:raise ValueError('Miniatura demasiado grande.')
                 if not authorized(actor):raise web.HTTPForbidden()
                 await require_source(self.s,uid,utils.get_peer_id(entity),client=client,entity=entity,actor=actor)
+                if not cache_hit:self.panel_storage.save_thumb(cache_key,data)
                 return web.Response(body=data,content_type='image/jpeg',headers=HEADERS)
             size=info['size'];start=0;end=size-1;status=200
             if paid_download and (not size or size > 4 * 1024**3):
