@@ -366,3 +366,38 @@
 
 /* PANEL CONTEXT SAVE v5 — highlight only the new existing-delivery action. */
 #message-actions .action-list>button.panel-context-save{color:#0875d3;font-weight:650}
+
+
+/* PANEL ARCHIVE v7 — new controls only, existing chat styles unchanged. */
+.conversation .panel-archive-toggle{font-size:22px;color:#478497;width:33px;height:33px;flex:none}
+.conversation .panel-archive-active{color:#219365;background:#e5f4e7;font-size:18px}
+.panel-archive-list-btn{color:#0875b5!important}
+.panel-archive-dialog[open]{position:fixed;inset:0;margin:0;max-width:none;max-height:none;width:100%;height:100dvh;border:0;border-radius:0;background:#f5f7f6;display:flex;flex-direction:column;overflow:hidden;color:#25332b}
+.panel-archive-dialog>header{min-height:52px;gap:9px;padding:max(5px,env(safe-area-inset-top)) 10px 6px;flex:none}
+.panel-archive-dialog>header strong{font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#panel-archive-body{overflow:auto;flex:1;padding:10px 12px 24px}
+.panel-archive-status{padding:10px 9px;margin:0 0 10px;background:#e9f3ec;border:1px solid #d6e6d9;border-radius:9px;font-size:13px;color:#41684f}
+.panel-archive-card{display:grid;gap:7px;padding:12px;margin:8px 0;background:white;border:1px solid #dce6e0;border-radius:13px}
+.panel-archive-card small{font-size:12px;color:#64776a}
+.panel-archive-actions,.panel-archive-toolbar{display:flex;gap:6px;flex-wrap:wrap}
+.panel-archive-primary,.panel-archive-secondary{padding:9px 12px;margin:5px 0;border-radius:9px;font-weight:600;color:#0875b5;background:#e5f1f8}
+.panel-archive-secondary{color:#6a725c;background:#e9eee7}
+.panel-archive-check{display:flex;align-items:center;justify-content:space-between;gap:10px;background:white;padding:12px;border-bottom:1px solid #e1e6e2;font-size:14px}
+.panel-archive-check input{width:20px;height:20px;flex:none;accent-color:#218b59}
+.panel-archive-note{padding:12px 2px;line-height:1.4}
+.panel-archive-toolbar{align-items:center;justify-content:space-between;margin-bottom:8px}
+.panel-archive-toolbar button{padding:6px 8px;color:#0875b5;background:#edf4f3;border-radius:6px;font-size:12px}
+.panel-archive-grid{display:grid;grid-template-columns:repeat(var(--archive-cols,3),minmax(0,1fr));gap:2px}
+.panel-archive-tile{position:relative;display:grid;place-items:center;width:100%;aspect-ratio:1;min-width:0;overflow:hidden;background:#d9e4df;color:#506c60;padding:0}
+.panel-archive-tile>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.panel-archive-tile-badge{position:absolute;right:3px;bottom:3px;padding:2px 3px;background:#0009;color:white;font-size:9px;border-radius:4px}
+.panel-archive-viewer[open]{position:fixed;inset:0;margin:0;max-width:none;max-height:none;width:100%;height:100dvh;background:black;color:white;display:flex;flex-direction:column;overflow:hidden;border:0;border-radius:0}
+.panel-archive-viewer>header{min-height:52px;background:#141414;color:white;border:0;padding:max(6px,env(safe-area-inset-top)) 10px 6px;flex:none}
+.panel-archive-viewer>header .icon{background:#282828;color:white}
+.panel-archive-save{color:white;background:#272727;padding:8px 12px;border-radius:15px;text-decoration:none;font-size:13px}
+#panel-archive-media{flex:1;min-height:0;display:grid;place-items:center}
+#panel-archive-media>img,#panel-archive-media>video{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain}
+.panel-archive-caption{padding:8px 12px max(8px,env(safe-area-inset-bottom));background:#181818;max-height:45dvh;overflow:auto;flex:none;font-size:13px}
+.panel-archive-caption summary{cursor:pointer;font-weight:600}
+#panel-archive-caption-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.panel-archive-reply{padding:7px 0;border-top:1px solid #3a3a3a}

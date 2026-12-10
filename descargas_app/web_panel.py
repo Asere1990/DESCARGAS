@@ -143,6 +143,10 @@ class TelegramPanel:
         self.background_search=BackgroundPanelSearch(self)
         from .panel_favorites import PanelFavorites
         self.favorites=PanelFavorites(self)
+        from .panel_storage import Storage
+        from .panel_archive import PanelArchive
+        self.panel_storage=Storage()
+        self.panel_archive=PanelArchive(self)
         from .panel_reports import TelegramReports
         self.reports=TelegramReports(self)
         from .panel_prepared import PreparedDownloads
@@ -473,7 +477,12 @@ class TelegramPanel:
             if thumb:
                 # Telegram thumbnails are small; never substitute a full video download.
                 if not (getattr(m,'photo',None) or getattr(getattr(m,'document',None),'thumbs',None)):return web.Response(status=204,headers=HEADERS)
-                data=await client.download_media(m,file=bytes,thumb='m' if getattr(m,'photo',None) else 0)
+                from .panel_storage import safe_thumbnail_key
+                cache_key=safe_thumbnail_key(self.s,uid,generation,utils.get_peer_id(entity),entity,m,info,paid_index,purchase)
+                data=await self.panel_storage.thumb(cache_key)
+                if not data:
+                    data=await client.download_media(m,file=bytes,thumb='m' if getattr(m,'photo',None) else 0)
+                    if data:self.panel_storage.save_thumb(cache_key,data)
                 if not data:return web.Response(status=204,headers=HEADERS)
                 if len(data)>2*1024*1024:raise ValueError('Miniatura demasiado grande.')
                 if not authorized(actor):raise web.HTTPForbidden()
@@ -596,7 +605,9 @@ class TelegramPanel:
             if post and not secrets.compare_digest(request.headers.get('X-Panel-CSRF',''),session['csrf']):raise web.HTTPForbidden()
             uid=integer(request.query.get('account')) if op in ('purchases','purchase-media','purchase-thumb','saved-chat','account-status','contact.vcf','accounts-search','chats','messages','gallery','member-list','gallery-count','chat-counts','media','thumb','avatar','account-profile','account-avatar','permissions','administrators','user-info','group-details','context','global-search','folders','topics','scheduled','library','library-thumb','events','changes','emoji') else None
             if op=='events' and request.method=='GET':return await self.live.stream(request,session,uid,request.query.get('peer',''))
-            if op=='me' and request.method=='GET':return web.json_response({'actor':str(actor),'csrf':session['csrf'],'reviewer':reviewer(actor),'admin':police(actor),'zip_limit':10 if reviewer(actor) else 500},headers=HEADERS)
+            if op=='me' and request.method=='GET':return web.json_response({'actor':str(actor),'csrf':session['csrf'],'reviewer':reviewer(actor),'admin':police(actor),'zip_limit':10 if reviewer(actor) else 500,'archive_enabled':self.panel_storage.ready and police(actor)},headers=HEADERS)
+            if op in ('archive-list','archive-configure','archive-items','archive-replies','archive-file','archive-thumb'):
+                return await self.panel_archive.handle(request,actor,op)
             if op=='logout' and post:
                 response=web.json_response({'ok':True},headers=HEADERS);response.del_cookie('descargas_panel',path=request.path.split('/api/')[0]);return response
             if op=='revoke' and post:
@@ -728,6 +739,10 @@ def mount_panel(app,service):
     app.on_shutdown.append(panel.background_search.stop)
     app.on_shutdown.append(stop_prepared)
     app.on_shutdown.append(stop_live)
+    app.on_startup.append(panel.panel_archive.start)
+    app.on_shutdown.append(panel.panel_archive.stop)
+    async def stop_storage(app):await panel.panel_storage.close()
+    app.on_shutdown.append(stop_storage)
     async def index(request):
         base=request.path.rstrip('/')
         return web.Response(text=(ROOT/'index.html').read_text().replace('__PANEL_BASE__',html.escape(base,quote=True)),content_type='text/html',headers=HEADERS)

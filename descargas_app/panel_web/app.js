@@ -2842,10 +2842,142 @@ function panelNativeViewerInit(){
  $('download').addEventListener('click',()=>{if(!Number.isInteger(mediaCurrent?.paid_index))panelViewerMenu(false);});
 }
 
+
+// PANEL ARCHIVE v7 — independent saved library; live chat and bot delivery are unchanged.
+let panelArchiveAvailable=false,panelArchiveRows=[],panelArchiveDialog=null,panelArchiveViewer=null,panelArchivePoll=0,panelArchiveLoadSerial=0;
+const panelArchiveLabels={queued:'En espera',syncing:'Respaldando',current:'Al día',paused:'Pausado',waiting:'Telegram pidió esperar',unavailable:'Origen no disponible / autorización pendiente',retry:'Reintentando',limit:'Límite de almacenamiento'};
+function panelArchiveButton(text,fn,style=''){const b=el('button',text);b.type='button';b.className=style;b.onclick=async()=>{try{await fn();}catch(e){notice(e.message);}};return b;}
+function panelArchiveBytes(bytes){return (Number(bytes||0)/1e9).toLocaleString('es',{maximumFractionDigits:2})+' GB';}
+function panelArchiveCurrent(){return panelArchiveRows.find(x=>String(x.account)===String(account?.id)&&String(x.source)===String(chat?.id));}
+function panelArchiveSyncButton(){
+ const b=$('panel-archive-toggle');if(!b)return;
+ const visible=panelArchiveAvailable&&!!chat&&['group','channel'].includes(chat.type);
+ b.hidden=!visible;const item=panelArchiveCurrent();
+ b.textContent=item?.enabled?'☁✓':'☁';b.classList.toggle('panel-archive-active',!!item?.enabled);
+ b.setAttribute('aria-label',item?.enabled?'Respaldo activo':'Respaldar grupo o canal');b.title=b.getAttribute('aria-label');
+}
+async function panelArchiveRefresh(){
+ if(!panelArchiveAvailable)return {items:[]};
+ const data=await api('archive-list');panelArchiveRows=data.items||[];panelArchiveSyncButton();return data;
+}
+function panelArchiveModal(title){
+ if(!$('panel-archive-dialog')){
+  const d=el('dialog');d.id='panel-archive-dialog';d.className='panel-archive-dialog';
+  const h=el('header');h.className='glass';const close=panelArchiveButton('‹',()=>d.close(),'icon');close.setAttribute('aria-label','Volver');
+  const heading=el('strong','');heading.id='panel-archive-title';h.append(close,heading);
+  const content=el('div');content.id='panel-archive-body';d.append(h,content);document.body.append(d);
+  d.addEventListener('close',()=>{clearTimeout(panelArchivePoll);panelArchiveLoadSerial++;});
+  panelArchiveDialog=d;
+ }
+ const d=$('panel-archive-dialog');$('panel-archive-title').textContent=title;$('panel-archive-body').replaceChildren();
+ if(!d.open)d.showModal();return $('panel-archive-body');
+}
+async function panelArchiveConfigure(){
+ if(!panelArchiveAvailable||!account||!chat)return;
+ const scope={account:account.id,peer:chat.handle,source:chat.id,epoch};
+ const data=await panelArchiveRefresh();if(epoch!==scope.epoch)return;
+ const item=panelArchiveCurrent(),box=panelArchiveModal('Respaldo · '+chat.name),status=el('p',item?(panelArchiveLabels[item.state]||item.state)+' · '+item.files+' archivos · '+panelArchiveBytes(item.bytes):'Selecciona el contenido que quieres conservar.');
+ status.className='panel-archive-status';box.append(status);
+ if(item)box.append(panelArchiveButton('Ver galería respaldada',()=>panelArchiveGallery(item),'panel-archive-primary'));
+ const labels={photos:'Fotos originales',videos:'Videos originales',gifs:'GIF originales',captions:'Captions de los archivos',replies:'Replies directos asociados'};
+ const controls={};for(const [key,label] of Object.entries(labels)){
+  const row=el('label');row.className='panel-archive-check';
+  const check=el('input');check.type='checkbox';check.checked=item?.options?.[key]!==false;controls[key]=check;row.append(el('span',label),check);box.append(row);
+ }
+ const explain=el('p','Solo archivos del grupo o canal que administras y textos asociados. No se almacenan mensajes independientes ni archivos protegidos, temporales o de pago. El contenido nuevo se sincroniza automáticamente.');explain.className='muted panel-archive-note';box.append(explain);
+ const consent=el('label');consent.className='panel-archive-check';const ok=el('input');ok.type='checkbox';consent.append(el('span','Confirmo que tengo autorización para conservar estos archivos.'),ok);box.append(consent);
+ box.append(panelArchiveButton(item?.enabled?'Actualizar respaldo':'Activar respaldo',async()=>{
+  if(!ok.checked)return notice('Confirma la autorización para conservar el contenido.');
+  if(epoch!==scope.epoch||String(account?.id)!==String(scope.account)||chat?.handle!==scope.peer)return notice('La conversación cambió.');
+  const body={account:scope.account,peer:scope.peer,authorized:true,...Object.fromEntries(Object.entries(controls).map(([k,c])=>[k,c.checked]))};
+  await api('archive-configure',body);await panelArchiveRefresh();await panelArchiveConfigure();
+ },'panel-archive-primary'));
+ if(item?.enabled)box.append(panelArchiveButton('Pausar respaldo',async()=>{await api('archive-configure',{id:item.id,enabled:false});await panelArchiveRefresh();await panelArchiveConfigure();},'panel-archive-secondary'));
+}
+async function panelArchiveList(){
+ if(!panelArchiveAvailable)return;
+ clearTimeout(panelArchivePoll);
+ const box=panelArchiveModal('☁ Grupos y canales respaldados'),serial=++panelArchiveLoadSerial;
+ const draw=async()=>{
+  const result=await panelArchiveRefresh();if(serial!==panelArchiveLoadSerial||!panelArchiveDialog?.open)return;
+  box.replaceChildren();const meter=el('p','Almacenamiento: '+panelArchiveBytes(result.bytes)+' / '+panelArchiveBytes(result.limit));meter.className='panel-archive-status';box.append(meter);
+  if(!result.items.length)box.append(el('p','Todavía no hay respaldos. Abre un grupo o canal y pulsa la nube para activarlo.'));
+  for(const item of result.items){
+   const card=el('div');card.className='panel-archive-card';
+   const title=el('strong',item.name);const detail=el('small',(panelArchiveLabels[item.state]||item.state)+' · '+(item.history_done?'Historial revisado':'Historial en progreso'));
+   const counts=el('small',item.photos+' fotos · '+item.videos+' videos · '+item.gifs+' GIF · '+panelArchiveBytes(item.bytes));
+   const scan=el('small',item.scanned+' mensajes revisados');const actions=el('div');actions.className='panel-archive-actions';
+   actions.append(panelArchiveButton('Abrir galería',()=>panelArchiveGallery(item),'panel-archive-primary'));
+   if(item.enabled)actions.append(panelArchiveButton('Pausar',async()=>{await api('archive-configure',{id:item.id,enabled:false});await draw();},'panel-archive-secondary'));
+   card.append(title,detail,counts,scan,actions);box.append(card);
+  }
+  clearTimeout(panelArchivePoll);panelArchivePoll=setTimeout(()=>draw().catch(()=>{}),7000);
+ };
+ await draw();
+}
+function panelArchiveUrl(op,id,mid){return base+'/api/'+op+'?id='+encodeURIComponent(id)+'&message='+encodeURIComponent(mid);}
+async function panelArchiveGallery(item){
+ clearTimeout(panelArchivePoll);const box=panelArchiveModal(item.name),serial=++panelArchiveLoadSerial;
+ const toolbar=el('div');toolbar.className='panel-archive-toolbar';toolbar.append(panelArchiveButton('‹ Respaldados',panelArchiveList));
+ const grid=el('div');grid.className='panel-archive-grid';grid.style.setProperty('--archive-cols','3');
+ for(const n of [3,5,10])toolbar.append(panelArchiveButton(String(n),()=>grid.style.setProperty('--archive-cols',String(n))));
+ const state=el('p',(panelArchiveLabels[item.state]||item.state)+' · '+item.files+' archivos respaldados');state.className='panel-archive-status';
+ const more=panelArchiveButton('Cargar más',()=>load(),'panel-archive-primary');
+ box.append(toolbar,state,grid,more);
+ let cursor=0,busy=false,done=false;
+ const load=async()=>{
+  if(busy||done||serial!==panelArchiveLoadSerial)return;busy=true;more.disabled=true;
+  try{
+   const data=await api('archive-items?id='+encodeURIComponent(item.id)+(cursor?'&before='+cursor:''));
+   if(serial!==panelArchiveLoadSerial)return;
+   for(const m of data.items||[]){
+    const tile=el('button');tile.type='button';tile.className='panel-archive-tile';tile.setAttribute('aria-label','Abrir '+m.name);
+    if(m.thumb){const img=el('img');img.loading='lazy';img.decoding='async';img.alt='';img.src=panelArchiveUrl('archive-thumb',item.id,m.id);tile.append(img);}
+    else tile.append(el('span',m.kind==='photo'?'▧':'▶'));
+    if(m.kind!=='photo'){const badge=el('span',m.kind==='gif'?'GIF':'▶ '+Math.floor((m.duration||0)/60)+':'+String(Math.floor((m.duration||0)%60)).padStart(2,'0'));badge.className='panel-archive-tile-badge';tile.append(badge);}
+    tile.onclick=()=>panelArchiveOpenMedia(item,m);grid.append(tile);
+   }
+   cursor=data.next||0;done=!cursor;more.hidden=done;
+   if(done&&!grid.children.length)state.textContent='Todavía no hay archivos originales guardados en este grupo.';
+  }finally{busy=false;more.disabled=false;}
+ };
+ await load();
+}
+async function panelArchiveOpenMedia(item,m){
+ if(!panelArchiveViewer){
+  const d=el('dialog');d.id='panel-archive-viewer';d.className='panel-archive-viewer';
+  const header=el('header');const close=panelArchiveButton('‹',()=>d.close(),'icon');close.setAttribute('aria-label','Cerrar archivo');
+  const title=el('strong');title.id='panel-archive-viewer-title';
+  const save=el('a','Guardar');save.id='panel-archive-viewer-save';save.className='panel-archive-save';header.append(close,title,save);
+  const content=el('div');content.id='panel-archive-media';
+  const detail=el('details');detail.className='panel-archive-caption';detail.append(el('summary','Caption y replies'));const text=el('div');text.id='panel-archive-caption-text';detail.append(text);
+  d.append(header,content,detail);document.body.append(d);d.addEventListener('close',()=>{$('panel-archive-media').replaceChildren();$('panel-archive-caption-text').replaceChildren();});panelArchiveViewer=d;
+ }
+ const d=panelArchiveViewer,body=$('panel-archive-media'),detail=$('panel-archive-caption-text');
+ $('panel-archive-viewer-title').textContent=new Date(m.date*1000).toLocaleDateString('es');
+ const url=panelArchiveUrl('archive-file',item.id,m.id);$('panel-archive-viewer-save').href=url+'&download=1';$('panel-archive-viewer-save').download=m.name||'archivo';
+ const visual=el(m.mime?.startsWith('video/')?'video':'img');if(visual.tagName==='VIDEO'){visual.controls=true;visual.playsInline=true;visual.preload='metadata';}else visual.alt=m.caption||m.name||'Foto';visual.src=url;
+ body.replaceChildren(visual);detail.replaceChildren(el('p',m.caption||'Sin caption'));if(!d.open)d.showModal();
+ const result=await api('archive-replies?id='+encodeURIComponent(item.id)+'&message='+m.id);
+ if(!d.open||!body.contains(visual))return;
+ for(const reply of result.items||[]){const r=el('div');r.className='panel-archive-reply';r.append(el('strong',reply.sender||'Respuesta'),el('p',reply.text));detail.append(r);}
+}
+function panelArchiveInit(me){
+ panelArchiveAvailable=!!me?.archive_enabled&&!!me?.admin;if(!panelArchiveAvailable)return;
+ const header=document.querySelector('.conversation>header');const b=panelArchiveButton('☁',panelArchiveConfigure,'icon panel-archive-toggle');b.id='panel-archive-toggle';b.hidden=true;
+ if(header&&$('favorite-toggle'))$('favorite-toggle').after(b);
+ const overview=document.querySelector('.accounts .overview-actions'),tools=document.querySelector('.chat-list .panel-tools');
+ if(overview)overview.append(panelArchiveButton('☁ Respaldados',panelArchiveList,'panel-archive-list-btn'));
+ if(tools)tools.append(panelArchiveButton('☁ Respaldados',panelArchiveList,'text-button'));
+ new MutationObserver(()=>{panelArchiveSyncButton();}).observe($('chat-title'),{childList:true,characterData:true,subtree:true});
+ new MutationObserver(()=>panelArchiveSyncButton()).observe($('workspace'),{attributes:true,attributeFilter:['data-view']});
+ panelArchiveRefresh().catch(()=>{});
+}
+
 panelCompactInit();
 panelNativeViewerInit();
 
-(async()=>{try{const token=location.hash.slice(1);if(token){history.replaceState(null,'',location.pathname);await api('login',{token});}const me=await api('me');panelThumbActor=String(me.actor||'');csrf=me.csrf;panelReviewer=!!me.reviewer;panelAdmin=!!me.admin;panelNavInit();batchLimit=me.zip_limit||500;resumeKey='descargas-panel-resume:'+base+':'+me.actor;accountListKey='descargas-panel-accounts:'+base+':'+me.actor;$('locked').hidden=true;$('workspace').hidden=false;favoriteItems=[];accountFavoriteItems=[];hideFavoritesMenu();const restoredPages=restoreCachedAccounts();await loadAccounts();await resumePanel();while(accountsNext&&(panelAdmin||loadedAccountPages<restoredPages))await loadAccounts(true);schedulePendingChecks();accountListReady=true;queueAccountCache();resumeReady=true;queueResume();
+(async()=>{try{const token=location.hash.slice(1);if(token){history.replaceState(null,'',location.pathname);await api('login',{token});}const me=await api('me');panelThumbActor=String(me.actor||'');csrf=me.csrf;panelReviewer=!!me.reviewer;panelAdmin=!!me.admin;panelArchiveInit(me);panelNavInit();batchLimit=me.zip_limit||500;resumeKey='descargas-panel-resume:'+base+':'+me.actor;accountListKey='descargas-panel-accounts:'+base+':'+me.actor;$('locked').hidden=true;$('workspace').hidden=false;favoriteItems=[];accountFavoriteItems=[];hideFavoritesMenu();const restoredPages=restoreCachedAccounts();await loadAccounts();await resumePanel();while(accountsNext&&(panelAdmin||loadedAccountPages<restoredPages))await loadAccounts(true);schedulePendingChecks();accountListReady=true;queueAccountCache();resumeReady=true;queueResume();
  // Every fresh visit begins with an EMPTY name/query field and NO zombie job.
  // This deletes ONLY old search jobs/hits, never a linked Telegram session.
  clearAccountSearchView();

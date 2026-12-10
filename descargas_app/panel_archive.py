@@ -1,0 +1,351 @@
+"""Opt-in authorized media-only archives. No changes to saved sessions or bot jobs."""
+import asyncio
+import logging
+import os
+import re
+import time
+import uuid
+from datetime import datetime
+from contextlib import suppress
+from aiohttp import web
+import httpx
+from telethon import types,utils,errors
+from .account_chat import connected_parallel
+from .creator_access import ACTOR,police,require_account,require_source,require_consent
+from .moderation import authorized,ensure_allowed
+from .protected import sources as protected_sources
+from .panel_storage import digest,safe_thumbnail_key
+
+LOG=logging.getLogger(__name__)
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS descarga_panel_archive_sources(
+ id TEXT PRIMARY KEY, bot_id BIGINT NOT NULL, actor BIGINT NOT NULL, uid BIGINT NOT NULL,
+ source BIGINT NOT NULL,generation BIGINT NOT NULL,payload BYTEA NOT NULL,
+ enabled BOOLEAN NOT NULL DEFAULT TRUE,state TEXT NOT NULL DEFAULT 'queued',
+ history_before BIGINT NOT NULL,highwater BIGINT NOT NULL,history_done BOOLEAN NOT NULL DEFAULT FALSE,
+ scanned BIGINT NOT NULL DEFAULT 0,skipped BIGINT NOT NULL DEFAULT 0,
+ updated DOUBLE PRECISION NOT NULL,next_run DOUBLE PRECISION NOT NULL DEFAULT 0,
+ UNIQUE(bot_id,actor,uid,source)
+);
+CREATE INDEX IF NOT EXISTS descarga_panel_archive_due ON descarga_panel_archive_sources(bot_id,enabled,next_run);
+CREATE TABLE IF NOT EXISTS descarga_panel_archive_items(
+ archive_id TEXT NOT NULL REFERENCES descarga_panel_archive_sources(id),mid BIGINT NOT NULL,
+ kind TEXT NOT NULL,size BIGINT NOT NULL,object_key TEXT NOT NULL,thumb_key TEXT,
+ payload BYTEA NOT NULL,PRIMARY KEY(archive_id,mid)
+);
+CREATE TABLE IF NOT EXISTS descarga_panel_archive_replies(
+ archive_id TEXT NOT NULL REFERENCES descarga_panel_archive_sources(id),target BIGINT NOT NULL,
+ source BIGINT NOT NULL,mid BIGINT NOT NULL,payload BYTEA NOT NULL,
+ PRIMARY KEY(archive_id,target,source,mid)
+);
+"""
+def safe_message(m,entity):
+    media=getattr(m,'media',None)
+    return bool(m and not getattr(entity,'noforwards',False) and not getattr(m,'noforwards',False)
+                and not getattr(m,'ttl_period',None) and not getattr(media,'ttl_seconds',None)
+                and not isinstance(media,types.MessageMediaPaidMedia))
+
+def visual_kind(m,entity):
+    if not safe_message(m,entity):return None
+    if getattr(m,'photo',None):return 'photo'
+    if getattr(m,'gif',None):return 'gif'
+    if getattr(m,'video',None):return 'video'
+    doc=getattr(m,'document',None)
+    if doc and not getattr(m,'sticker',None) and str(getattr(doc,'mime_type','')).startswith(('image/','video/')):
+        return 'gif' if str(doc.mime_type)=='image/gif' else 'photo' if doc.mime_type.startswith('image/') else 'video'
+    return None
+
+def plain_reply(m):
+    sender=getattr(m,'sender',None)
+    from .web_panel import name
+    return {'id':m.id,'text':str(getattr(m,'message','') or '')[:16000],
+            'date':m.date.timestamp() if m.date else 0,'sender':name(sender) if sender else ''}
+
+class PanelArchive:
+    def __init__(self,panel):
+        self.p=panel;self.s=panel.s;self.storage=panel.panel_storage;self.task=None;self.schema_ready=False
+        self.limit=max(1,min(2_000_000_000_000,int(os.getenv('PANEL_ARCHIVE_LIMIT_BYTES','1000000000000'))))
+        self.running=None
+
+    async def start(self,app):
+        if self.storage.ready:self.task=asyncio.create_task(self.loop())
+
+    async def stop(self,app):
+        if self.task:
+            self.task.cancel()
+            await asyncio.gather(self.task,return_exceptions=True);self.task=None
+
+    async def schema(self):
+        if not self.schema_ready:
+            await self.s.repo.pool.execute(SCHEMA);self.schema_ready=True
+
+    def authorized(self,actor):
+        if not authorized(actor) or not police(actor):raise web.HTTPForbidden()
+        if not self.storage.ready:raise web.HTTPServiceUnavailable()
+
+    async def scope(self,actor,uid,source):
+        self.authorized(actor)
+        if source>=0 or source in protected_sources():raise ValueError('Origen protegido o no autorizado para respaldo.')
+        await require_account(self.s,uid,actor)
+        if actor!=uid:
+            reader=getattr(self.s.repo,'creator_registration',None)
+            if reader and await reader(self.s.bot_id,uid):await require_consent(self.s,actor,uid)
+        await require_source(self.s,uid,source,actor=actor)
+        if await self.s.repo.is_blocked(self.s.bot_id,uid,source):raise ValueError('El origen tiene una restricción de descarga.')
+        if (await self.s.repo.policy(self.s.bot_id,uid,source))['locked']:raise ValueError('El origen tiene /lock.')
+
+    async def source_row(self,actor,archive_id):
+        self.authorized(actor);await self.schema()
+        if not re.fullmatch(r'[a-f0-9]{32}',archive_id or ''):raise web.HTTPNotFound()
+        row=await self.s.repo.pool.fetchrow('SELECT * FROM descarga_panel_archive_sources WHERE id=$1 AND bot_id=$2 AND actor=$3',archive_id,self.s.bot_id,actor)
+        if not row:raise web.HTTPNotFound()
+        await self.scope(actor,row['uid'],row['source'])
+        return row
+
+    async def member(self,actor,uid,source,client,entity):
+        await self.scope(actor,uid,source)
+        if not isinstance(entity,(types.Chat,types.Channel)) or getattr(entity,'noforwards',False) or getattr(entity,'left',False):
+            raise ValueError('El grupo o canal no permite este respaldo.')
+        member=await client.get_permissions(entity,'me')
+        if getattr(member,'has_left',False) or not (member.is_creator or member.is_admin):
+            raise ValueError('El respaldo permanente requiere un grupo o canal que administres y autorización para conservar su contenido.')
+
+    async def listing(self,actor):
+        self.authorized(actor);await self.schema()
+        rows=await self.s.repo.pool.fetch("""
+            SELECT a.*,COALESCE(t.files,0) AS files,COALESCE(t.photos,0) AS photos,
+                COALESCE(t.videos,0) AS videos,COALESCE(t.gifs,0) AS gifs,COALESCE(t.bytes,0) AS bytes
+            FROM descarga_panel_archive_sources a LEFT JOIN LATERAL (
+                SELECT count(*) AS files,count(*) FILTER(WHERE kind='photo') AS photos,
+                 count(*) FILTER(WHERE kind='video') AS videos,count(*) FILTER(WHERE kind='gif') AS gifs,
+                 sum(size) AS bytes FROM descarga_panel_archive_items WHERE archive_id=a.id
+            ) t ON TRUE WHERE a.bot_id=$1 AND a.actor=$2 ORDER BY a.updated DESC
+            """,self.s.bot_id,actor)
+        items=[]
+        for row in rows:
+            try:await self.scope(actor,row['uid'],row['source'])
+            except (ValueError,web.HTTPException):continue
+            data=self.s.repo.decode(row['payload'])
+            items.append({'id':row['id'],'account':str(row['uid']),'source':str(row['source']),
+                'name':data['name'],'kind':data['kind'],'options':data['options'],'enabled':row['enabled'],
+                'state':row['state'],'history_done':row['history_done'],'scanned':row['scanned'],
+                'skipped':row['skipped'],'updated':row['updated'],
+                **{k:int(row[k]) for k in ('files','photos','videos','gifs','bytes')}})
+        total=await self.used()
+        return {'items':items,'bytes':total,'limit':self.limit}
+
+    async def used(self):
+        return int(await self.s.repo.pool.fetchval("""SELECT COALESCE(sum(i.size),0) FROM descarga_panel_archive_items i
+            JOIN descarga_panel_archive_sources a ON a.id=i.archive_id WHERE a.bot_id=$1""",self.s.bot_id) or 0)
+
+    async def configure(self,actor,data):
+        from .web_panel import integer,name,source_id
+        self.authorized(actor);await self.schema()
+        if not isinstance(data,dict):raise ValueError('Solicitud no válida.')
+        existing=data.get('id')
+        if existing and data.get('enabled') is False:
+            row=await self.source_row(actor,existing)
+            await self.s.repo.pool.execute("UPDATE descarga_panel_archive_sources SET enabled=FALSE,state='paused',updated=$2 WHERE id=$1",row['id'],time.time())
+            return {'ok':True}
+        if data.get('authorized') is not True:raise ValueError('Confirma que tienes autorización para conservar el contenido.')
+        uid=integer(data.get('account'));handle=str(data.get('peer',''));packed=self.p.unpack(handle,'peer')
+        source=source_id(packed)
+        await self.scope(actor,uid,source)
+        options={k:bool(data.get(k,True)) for k in ('photos','videos','gifs','captions','replies')}
+        if not any(options[k] for k in ('photos','videos','gifs')):raise ValueError('Selecciona fotos, videos o GIF.')
+        async with self.p.account(actor,uid) as (client,generation):
+            entity=await self.p.target(actor,uid,generation,client,handle)
+            await self.member(actor,uid,source,client,entity)
+            latest=await client.get_messages(entity,limit=1)
+            top=int(latest[0].id) if latest else 0
+            payload=self.s.repo.encode({'handle':handle,'name':name(entity),'kind':'channel' if getattr(entity,'broadcast',False) else 'group','options':options})
+            row=await self.s.repo.pool.fetchrow("""
+              INSERT INTO descarga_panel_archive_sources(id,bot_id,actor,uid,source,generation,payload,history_before,highwater,updated)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+              ON CONFLICT(bot_id,actor,uid,source) DO UPDATE SET
+                 enabled=TRUE,state='queued',payload=EXCLUDED.payload,generation=EXCLUDED.generation,
+                 history_before=GREATEST(descarga_panel_archive_sources.history_before,EXCLUDED.history_before),
+                 history_done=FALSE,next_run=0,updated=EXCLUDED.updated
+              RETURNING id
+              """,uuid.uuid4().hex,self.s.bot_id,actor,uid,source,generation,payload,top+1,top,time.time())
+            return {'ok':True,'id':row['id']}
+
+    async def items(self,actor,archive_id,before=0):
+        row=await self.source_row(actor,archive_id)
+        rows=await self.s.repo.pool.fetch("""SELECT mid,kind,size,thumb_key,payload FROM descarga_panel_archive_items
+             WHERE archive_id=$1 AND ($2::bigint=0 OR mid<$2) ORDER BY mid DESC LIMIT 61""",row['id'],before)
+        items=[]
+        for r in rows[:60]:
+            data=self.s.repo.decode(r['payload']);data.update({'id':r['mid'],'kind':r['kind'],'size':r['size'],'thumb':bool(r['thumb_key'])})
+            items.append(data)
+        return {'items':items,'next':rows[59]['mid'] if len(rows)>60 else None}
+
+    async def replies(self,actor,archive_id,mid):
+        row=await self.source_row(actor,archive_id)
+        exists=await self.s.repo.pool.fetchval('SELECT 1 FROM descarga_panel_archive_items WHERE archive_id=$1 AND mid=$2',row['id'],mid)
+        if not exists:raise web.HTTPNotFound()
+        rows=await self.s.repo.pool.fetch('SELECT payload FROM descarga_panel_archive_replies WHERE archive_id=$1 AND target=$2 ORDER BY source,mid LIMIT 500',row['id'],mid)
+        return {'items':[self.s.repo.decode(r['payload']) for r in rows]}
+
+    async def file(self,request,actor,archive_id,mid,thumb=False):
+        from .web_panel import HEADERS
+        row=await self.source_row(actor,archive_id)
+        r=await self.s.repo.pool.fetchrow('SELECT * FROM descarga_panel_archive_items WHERE archive_id=$1 AND mid=$2',row['id'],mid)
+        if not r:raise web.HTTPNotFound()
+        key=r['thumb_key'] if thumb else r['object_key']
+        if not key:raise web.HTTPNotFound()
+        kind='thumb' if thumb else 'archive'
+        range_header=request.headers.get('Range')
+        headers={'Range':range_header} if range_header and not thumb else {}
+        async with self.storage.http().stream(request.method,self.storage.path(kind,key),headers=headers) as upstream:
+            if upstream.status_code==404:raise web.HTTPNotFound()
+            if upstream.status_code==416:raise web.HTTPRequestRangeNotSatisfiable()
+            if upstream.status_code not in (200,206):raise web.HTTPServiceUnavailable()
+            data=self.s.repo.decode(r['payload'])
+            filename=re.sub(r'[^a-zA-Z0-9._-]','_',str(data.get('name','archivo')))[:150] or 'archivo'
+            response_headers=dict(HEADERS)
+            for k in ('content-type','content-length','content-range','accept-ranges'):
+                if k in upstream.headers:response_headers[k.title()]=upstream.headers[k]
+            if not thumb and request.query.get('download')=='1':response_headers['Content-Disposition']='attachment; filename="'+filename+'"'
+            if request.method=='HEAD':return web.Response(status=upstream.status_code,headers=response_headers)
+            response=web.StreamResponse(status=upstream.status_code,headers=response_headers);await response.prepare(request)
+            try:
+                async for chunk in upstream.aiter_bytes(262144):await response.write(chunk)
+                await response.write_eof()
+            except ConnectionResetError:pass
+            return response
+
+    async def state(self,archive_id,state,delay=15):
+        await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET state=CASE WHEN enabled THEN $2 ELSE \'paused\' END,updated=$3,next_run=$4 WHERE id=$1',
+            archive_id,state,time.time(),time.time()+delay)
+
+    async def foreground(self):
+        # Reserve capacity for existing panel requests. Never request handoff of the live listener.
+        while self.p.slots._value<2 or self.p.transfers._value<2:
+            await asyncio.sleep(.5)
+
+    async def still_enabled(self,row):
+        now=await self.s.repo.pool.fetchrow('SELECT enabled,generation FROM descarga_panel_archive_sources WHERE id=$1',row['id'])
+        if not now or not now['enabled'] or now['generation']!=row['generation']:raise ValueError('Respaldo pausado.')
+        current=await self.s.repo.account(row['uid'])
+        if not current or not current['session'] or current['generation']!=row['generation']:raise ValueError('Cuenta no disponible.')
+        await self.scope(row['actor'],row['uid'],row['source'])
+
+    async def store_reply(self,row,target,reply,peer):
+        data=plain_reply(reply)
+        if not data['text'].strip():return
+        await self.s.repo.pool.execute("""INSERT INTO descarga_panel_archive_replies(archive_id,target,source,mid,payload)
+            VALUES($1,$2,$3,$4,$5) ON CONFLICT(archive_id,target,source,mid) DO UPDATE SET payload=EXCLUDED.payload""",
+            row['id'],target,peer,reply.id,self.s.repo.encode(data))
+
+    async def item(self,row,data,client,entity,m):
+        from .web_panel import media_info,message_data
+        kind=visual_kind(m,entity);options=data['options']
+        if kind and options[{'photo':'photos','video':'videos','gif':'gifs'}[kind]]:
+            if await self.s.repo.pool.fetchval('SELECT 1 FROM descarga_panel_archive_items WHERE archive_id=$1 AND mid=$2',row['id'],m.id):return True
+            info=media_info(m)
+            if not info:return False
+            original=getattr(m,'photo',None) or getattr(m,'document',None)
+            if not getattr(original,'id',None):return False
+            key=digest('original-v1',self.s.bot_id,row['actor'],row['uid'],row['source'],m.id,original.id)
+            remaining=self.limit-await self.used()
+            doc=getattr(m,'document',None);expected=int(getattr(doc,'size',0) or 0) or None
+            if remaining<=0 or (expected and expected>remaining):raise OverflowError('Límite R2 alcanzado.')
+            # Do not retain incomplete or temporary media. An upload is committed only after all bytes arrive.
+            async def chunks():
+                async for chunk in client.iter_download(m.media,request_size=262144,chunk_size=262144):
+                    await self.foreground()
+                    # Low-priority lane; bound throughput and never acquire the download/session lock.
+                    await asyncio.sleep(.06)
+                    yield bytes(chunk)
+            await self.still_enabled(row)
+            size=await self.storage.upload(key,info['mime'],chunks(),min(remaining,4*1024**3),expected=expected)
+            await self.still_enabled(row)
+            thumb_key=safe_thumbnail_key(self.s,row['uid'],row['generation'],row['source'],entity,m,info)
+            if thumb_key:
+                try:
+                    old=await self.storage.thumb(thumb_key)
+                    if not old:
+                        image=await client.download_media(m,file=bytes,thumb='m' if getattr(m,'photo',None) else 0)
+                        if image and len(image)<=2*1024*1024:
+                            r=await self.storage.http().put(self.storage.path('thumb',thumb_key),content=image);r.raise_for_status()
+                        else:thumb_key=None
+                except (httpx.HTTPError,errors.RPCError,ValueError):thumb_key=None
+            meta=message_data(m,False)
+            if not meta:return False
+            saved={'date':meta['date'],'grouped':meta['grouped'],'sender':meta['sender'],'name':info['name'],
+                'mime':info['mime'],'duration':info.get('duration',0),'width':info.get('width',0),'height':info.get('height',0),
+                'caption':meta['text'] if options['captions'] else ''}
+            await self.s.repo.pool.execute("""INSERT INTO descarga_panel_archive_items(archive_id,mid,kind,size,object_key,thumb_key,payload)
+                VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(archive_id,mid) DO NOTHING""",
+                row['id'],m.id,kind,size,key,thumb_key,self.s.repo.encode(saved))
+            return True
+        if options['replies'] and safe_message(m,entity) and getattr(m,'reply_to_msg_id',None) and not getattr(getattr(m,'reply_to',None),'reply_to_peer_id',None) and getattr(m,'message',''):
+            target=await client.get_messages(entity,ids=m.reply_to_msg_id)
+            target_kind=visual_kind(target,entity) if target else None
+            if target_kind and options[{'photo':'photos','video':'videos','gif':'gifs'}[target_kind]]:
+                await self.store_reply(row,target.id,m,row['source']);return True
+        return False
+
+    async def step(self,row):
+        data=self.s.repo.decode(row['payload']);actor,uid=row['actor'],row['uid'];marker=ACTOR.set(actor)
+        try:
+            await self.still_enabled(row);await self.foreground()
+            async with asyncio.timeout(900),connected_parallel(self.s,uid) as client:
+                client.flood_sleep_threshold=0
+                if hasattr(client,'set_receive_updates'):await client.set_receive_updates(False)
+                entity=await self.p.target(actor,uid,row['generation'],client,data['handle'])
+                await self.member(actor,uid,row['source'],client,entity)
+                await self.state(row['id'],'syncing',30)
+                # Give new arrivals precedence over historic pages. One original per slice.
+                new=await client.get_messages(entity,min_id=row['highwater'],reverse=True,limit=24)
+                if new:rows=new;forward=True
+                elif not row['history_done']:
+                    rows=await client.get_messages(entity,offset_id=row['history_before'],limit=24);forward=False
+                    if not rows:
+                        await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET history_done=TRUE WHERE id=$1',row['id'])
+                        await self.state(row['id'],'current',15);return
+                else:await self.state(row['id'],'current',15);return
+                for m in rows:
+                    await self.still_enabled(row);await self.foreground()
+                    saved=await self.item(row,data,client,entity,m)
+                    field='highwater' if forward else 'history_before'
+                    await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET '+field+'=$2,scanned=scanned+1,skipped=skipped+$3 WHERE id=$1',
+                        row['id'],m.id,0 if saved else 1)
+                    if saved and visual_kind(m,entity):break
+                await self.state(row['id'],'syncing',1)
+        finally:ACTOR.reset(marker)
+
+    async def loop(self):
+        while True:
+            try:
+                if not self.s.ready:await asyncio.sleep(2);continue
+                await self.schema()
+                row=await self.s.repo.pool.fetchrow('SELECT * FROM descarga_panel_archive_sources WHERE bot_id=$1 AND enabled AND next_run<=$2 ORDER BY next_run,updated LIMIT 1',self.s.bot_id,time.time())
+                if not row:await asyncio.sleep(3);continue
+                # Separate advisory namespace, not the existing Telegram account locks.
+                async with self.s.repo.pool.acquire() as lock:
+                    if not await lock.fetchval('SELECT pg_try_advisory_lock(9158,hashtext($1))',row['id']):
+                        await asyncio.sleep(2);continue
+                    try:
+                        try:await self.step(row)
+                        except OverflowError:await self.state(row['id'],'limit',300)
+                        except errors.FloodWaitError as e:await self.state(row['id'],'waiting',max(30,e.seconds+5))
+                        except (web.HTTPForbidden,errors.ChannelPrivateError,ValueError):await self.state(row['id'],'unavailable',180)
+                        except Exception:
+                            LOG.warning('Archive slice delayed; no existing session or job was modified')
+                            await self.state(row['id'],'retry',60)
+                    finally:await lock.execute('SELECT pg_advisory_unlock(9158,hashtext($1))',row['id'])
+            except asyncio.CancelledError:raise
+            except Exception:LOG.warning('Archive scheduler delayed');await asyncio.sleep(10)
+
+    async def handle(self,request,actor,op):
+        from .web_panel import HEADERS,integer
+        if op=='archive-list' and request.method=='GET':data=await self.listing(actor)
+        elif op=='archive-configure' and request.method=='POST':data=await self.configure(actor,await request.json())
+        elif op=='archive-items' and request.method=='GET':data=await self.items(actor,request.query.get('id',''),integer(request.query.get('before','0'),0))
+        elif op=='archive-replies' and request.method=='GET':data=await self.replies(actor,request.query.get('id',''),integer(request.query.get('message')))
+        elif op in ('archive-file','archive-thumb') and request.method in ('GET','HEAD'):
+            return await self.file(request,actor,request.query.get('id',''),integer(request.query.get('message')),op=='archive-thumb')
+        else:raise web.HTTPNotFound()
+        return web.json_response(data,headers=HEADERS)
