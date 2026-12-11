@@ -52,6 +52,46 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         s.client.put.assert_not_awaited()
 
 
+
+class ManagedRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_explicit_recovery_requires_live_management_rights(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(scope=AsyncMock())
+        entity=N(noforwards=True,left=False)
+        client=N(get_permissions=AsyncMock())
+        with patch('descargas_app.panel_archive.types.Chat',N):
+            for member in (
+                N(is_admin=False,is_creator=False,has_left=False,participant=N()),
+                N(is_admin=True,is_creator=False,has_left=False,participant=N(admin_rights=N(change_info=False))),
+                N(is_admin=True,is_creator=False,has_left=True,participant=N(admin_rights=N(change_info=True))),
+            ):
+                client.get_permissions.return_value=member
+                with self.assertRaises(ValueError):
+                    await PanelArchive.member(archive,1,2,-1001,client,entity,recover_managed=True)
+            client.get_permissions.return_value=N(is_admin=True,is_creator=False,has_left=False,participant=N(admin_rights=N(change_info=True)))
+            self.assertTrue(await PanelArchive.member(archive,1,2,-1001,client,entity,recover_managed=True))
+            with self.assertRaises(ValueError):
+                await PanelArchive.member(archive,1,2,-1001,client,entity)
+    async def test_recovery_does_not_override_source_policy(self):
+        from descargas_app.panel_archive import PanelArchive
+        archive=N(scope=AsyncMock(side_effect=ValueError('Origen protegido')))
+        client=N(get_permissions=AsyncMock())
+        with self.assertRaisesRegex(ValueError,'Origen protegido'):
+            await PanelArchive.member(archive,1,2,-1001,client,N(noforwards=True),recover_managed=True)
+        client.get_permissions.assert_not_awaited()
+    def test_recovery_retains_individual_and_ephemeral_protection(self):
+        entity=N(noforwards=True)
+        message=N(media=N(ttl_seconds=None),photo=N(id=1),document=None,ttl_period=None,noforwards=False)
+        self.assertFalse(safe_message(message,entity))
+        self.assertTrue(safe_message(message,entity,managed_recovery=True))
+        self.assertEqual(visual_kind(message,entity,managed_recovery=True),'photo')
+        message.noforwards=True
+        self.assertFalse(safe_message(message,entity,managed_recovery=True))
+        message.noforwards=False;message.ttl_period=60
+        self.assertIsNone(visual_kind(message,entity,managed_recovery=True))
+        message.ttl_period=None;message.media.ttl_seconds=60
+        self.assertIsNone(visual_kind(message,entity,managed_recovery=True))
+
 class ArchiveMembershipTests(unittest.IsolatedAsyncioTestCase):
     async def test_regular_member_can_archive_authorized_group(self):
         from telethon import types
