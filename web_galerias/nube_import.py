@@ -224,6 +224,8 @@ async def operation(g, uid, op, data):
             if result=="UPDATE 0":
                 raise web.HTTPNotFound()
             return {"ok":True}
+    except httpx.RequestError:
+        raise web.HTTPServiceUnavailable(text="No se pudo conectar con el origen NUBE. Intenta actualizar los grupos.") from None
     except SourceDenied:
         raise web.HTTPForbidden(text="El origen no autoriza esta importación.") from None
     except (ValueError,TypeError,KeyError):

@@ -35,7 +35,7 @@ function mountNube(root, adapter) {
   consent.addEventListener("change",sync);
   async function load(){
     const version=++revision,system=source.value;clear();refresh.disabled=true;
-    show("Consultando grupos autorizados…");
+    show("Consultando grupos respaldados…");
     try{
       const [groups,folders]=await Promise.all([adapter.sources(system),adapter.folders()]);
       if(disposed||version!==revision)return;
@@ -53,7 +53,7 @@ function mountNube(root, adapter) {
         folder.addEventListener("change",()=>{if(choose.checked)selected.set(id,folder.value);sync();});
         row.append(name,folder);list.append(row);
       }
-      show(entries.length?entries.length+" grupos disponibles.":"No hay grupos autorizados disponibles.");
+      show(entries.length?entries.length+" grupos disponibles.":"No hay grupos o canales respaldados disponibles en este origen.");
     }catch(e){if(!disposed&&version===revision)show("No se pudieron consultar los grupos.");}
     finally{if(!disposed&&version===revision){refresh.disabled=false;sync();}}
   }
