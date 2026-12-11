@@ -66,6 +66,32 @@ class NubeExport:
             await self.service.repo.pool.execute(SCHEMA)
             self.ready = True
 
+    def automatic(self, actor):
+        # Enable the owner's requested default only for the configured
+        # authenticated administrator, never for other operators.
+        return os.getenv("NUBE_AUTO_EXPORT_ACTOR", "") == str(actor) and actor > 0
+
+    async def automatic_row(self, actor, archive_id):
+        if not self.automatic(actor):
+            raise web.HTTPForbidden()
+        # source_row rechecks the archive actor, bot, account and source policy.
+        row = await self.archive.source_row(actor, archive_id)
+        if int(row["actor"]) != actor or int(row["source"]) >= 0:
+            raise web.HTTPForbidden()
+        if int(row["uid"]) != actor:
+            reader = getattr(self.service.repo, "creator_registration", None)
+            if reader is None or await reader(self.service.bot_id, row["uid"]):
+                raise web.HTTPForbidden()
+        return row
+
+    async def opted_out(self, destination, actor, archive_id):
+        return bool(await self.service.repo.pool.fetchval("""
+            SELECT EXISTS (SELECT 1 FROM descarga_nube_export_grants
+                WHERE bot_id=$1 AND actor=$2 AND archive_id=$3 AND destination=$4 AND revoked)
+            AND NOT EXISTS (SELECT 1 FROM descarga_nube_export_grants
+                WHERE bot_id=$1 AND actor=$2 AND archive_id=$3 AND destination=$4 AND NOT revoked)
+        """, self.service.bot_id, actor, archive_id, destination))
+
     async def owner_row(self, actor, archive_id):
         row = await self.archive.source_row(actor, archive_id)
         # Ordinary review access is not a grant to redistribute another
@@ -85,13 +111,23 @@ class NubeExport:
         destination = data.get("destination")
         if not isinstance(destination, str) or destination not in DESTINATIONS:
             raise web.HTTPBadRequest()
-        await self.owner_row(actor, archive_id)
+        if self.automatic(actor):
+            await self.automatic_row(actor, archive_id)
+        else:
+            await self.owner_row(actor, archive_id)
         await self.schema()
         if op == "nube-export-revoke":
             await self.service.repo.pool.execute(
                 """UPDATE descarga_nube_export_grants SET revoked=TRUE
                    WHERE bot_id=$1 AND actor=$2 AND archive_id=$3 AND destination=$4""",
                 self.service.bot_id, actor, archive_id, destination)
+            if self.automatic(actor):
+                await self.service.repo.pool.execute(
+                    """INSERT INTO descarga_nube_export_grants
+                       (digest,bot_id,actor,archive_id,destination,expires,revoked)
+                       VALUES ($1,$2,$3,$4,$5,$6,TRUE)""",
+                    grant_digest(secrets.token_hex(32)), self.service.bot_id,
+                    actor, archive_id, destination, time.time())
             return web.json_response({"ok": True}, headers=HEADERS)
         if not destination_key(destination):
             raise web.HTTPServiceUnavailable()
@@ -127,6 +163,24 @@ class NubeExport:
     async def catalog(self, destination, actor):
         self.archive.authorized(actor)
         await self.schema()
+        if self.automatic(actor):
+            await self.archive.schema()
+            rows = await self.service.repo.pool.fetch(
+                """SELECT id AS archive_id FROM descarga_panel_archive_sources
+                   WHERE bot_id=$1 AND actor=$2 AND source<0
+                   ORDER BY updated DESC LIMIT 500""", self.service.bot_id, actor)
+            groups = []
+            for entry in rows:
+                archive_id = entry["archive_id"]
+                try:
+                    row = await self.automatic_row(actor, archive_id)
+                    if await self.opted_out(destination, actor, archive_id):
+                        continue
+                    data = self.service.repo.decode(row["payload"])
+                    groups.append({"id": archive_id, "name": str(data["name"])[:200]})
+                except (ValueError, KeyError, web.HTTPException):
+                    continue
+            return groups
         rows = await self.service.repo.pool.fetch(
             """SELECT DISTINCT archive_id FROM descarga_nube_export_grants
                WHERE bot_id=$1 AND actor=$2 AND destination=$3
@@ -147,6 +201,11 @@ class NubeExport:
         if not re.fullmatch(r"[a-f0-9]{32}", archive_id):
             raise web.HTTPNotFound()
         await self.schema()
+        if self.automatic(actor):
+            await self.automatic_row(actor, archive_id)
+            if await self.opted_out(destination, actor, archive_id):
+                raise web.HTTPForbidden()
+            return archive_id
         row = await self.service.repo.pool.fetchrow(
             """SELECT 1 FROM descarga_nube_export_grants
                WHERE bot_id=$1 AND actor=$2 AND archive_id=$3 AND destination=$4
