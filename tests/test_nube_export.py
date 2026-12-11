@@ -69,6 +69,45 @@ class AccessTests(unittest.IsolatedAsyncioTestCase):
         groups = await export.catalog("cubavision", 42)
         self.assertEqual(groups,[{"id":"a"*32,"name":"Owned"}])
 
+    async def test_automatic_catalog_scoped(self):
+        export = self.setup_export()
+        export.archive.schema = AsyncMock()
+        export.service.repo.creator_registration = AsyncMock(return_value=None)
+        export.service.repo.pool.fetchval = AsyncMock(return_value=False)
+        export.service.repo.pool.fetch.return_value = [
+            {"archive_id":"a"*32}, {"archive_id":"b"*32}, {"archive_id":"c"*32}]
+        export.archive.source_row.side_effect = [
+            {"actor":42,"uid":77,"source":-100,"payload":b"x"},
+            {"actor":43,"uid":43,"source":-101,"payload":b"y"},
+            {"actor":42,"uid":42,"source":7,"payload":b"z"}]
+        export.service.repo.decode.return_value = {"name":"My group"}
+        with patch.dict("os.environ", {"NUBE_AUTO_EXPORT_ACTOR":"42"}, clear=True):
+            self.assertEqual(await export.catalog("cubavision",42),
+                [{"id":"a"*32,"name":"My group"}])
+            self.assertFalse(export.automatic(43))
+            export.service.repo.pool.fetch.assert_awaited_once()
+            self.assertEqual(export.service.repo.pool.fetch.await_args.args[1:],(8,42))
+
+    async def test_automatic_access_does_not_override_creator_or_revocation(self):
+        export = self.setup_export()
+        export.service.repo.creator_registration = AsyncMock(return_value=None)
+        export.service.repo.pool.fetchval = AsyncMock(return_value=False)
+        export.archive.source_row.return_value = {"actor":42,"uid":77,"source":-100}
+        request = MagicMock()
+        request.query = {"archive":"a"*32}
+        with patch.dict("os.environ", {"NUBE_AUTO_EXPORT_ACTOR":"42"}, clear=True):
+            self.assertEqual(await export.authenticate(request,"web-galerias",42),"a"*32)
+            export.service.repo.pool.fetchval.return_value = True
+            with self.assertRaises(web.HTTPForbidden):
+                await export.authenticate(request,"web-galerias",42)
+            export.service.repo.pool.fetchval.return_value = False
+            export.service.repo.creator_registration.return_value = {"uid":77}
+            with self.assertRaises(web.HTTPForbidden):
+                await export.authenticate(request,"web-galerias",42)
+            export.archive.source_row.side_effect = ValueError("Origen protegido")
+            with self.assertRaises(ValueError):
+                await export.authenticate(request,"web-galerias",42)
+
     def test_destination_identity_bound_to_key(self):
         export = self.setup_export()
         req = MagicMock()
