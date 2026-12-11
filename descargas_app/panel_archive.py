@@ -95,14 +95,14 @@ CREATE TABLE IF NOT EXISTS descarga_panel_archive_replies(
  PRIMARY KEY(archive_id,target,source,mid)
 );
 """
-def safe_message(m,entity):
+def safe_message(m,entity,managed_recovery=False):
     media=getattr(m,'media',None)
-    return bool(m and not getattr(entity,'noforwards',False) and not getattr(m,'noforwards',False)
+    return bool(m and (not getattr(entity,'noforwards',False) or managed_recovery is True) and not getattr(m,'noforwards',False)
                 and not getattr(m,'ttl_period',None) and not getattr(media,'ttl_seconds',None)
                 and not isinstance(media,types.MessageMediaPaidMedia))
 
-def visual_kind(m,entity):
-    if not safe_message(m,entity):return None
+def visual_kind(m,entity,managed_recovery=False):
+    if not safe_message(m,entity,managed_recovery):return None
     if getattr(m,'photo',None):return 'photo'
     if getattr(m,'gif',None):return 'gif'
     if getattr(m,'video',None):return 'video'
@@ -163,17 +163,24 @@ class PanelArchive:
         await self.scope(actor,row['uid'],row['source'])
         return row
 
-    async def member(self,actor,uid,source,client,entity):
+    async def member(self,actor,uid,source,client,entity,recover_managed=False):
         await self.scope(actor,uid,source)
-        if not isinstance(entity,(types.Chat,types.Channel)) or getattr(entity,'noforwards',False) or getattr(entity,'left',False):
+        protected=bool(getattr(entity,'noforwards',False))
+        if not isinstance(entity,(types.Chat,types.Channel)) or getattr(entity,'left',False) or (protected and recover_managed is not True):
             raise ValueError('El grupo o canal no permite este respaldo.')
         member=await client.get_permissions(entity,'me')
-        # Membership is sufficient when the actor has confirmed archival rights.
-        # This is not a bypass of Telegram read/forward restrictions.
         participant=getattr(member,'participant',None)
         banned=getattr(participant,'banned_rights',None)
         if not member or getattr(member,'has_left',False) or getattr(participant,'left',False) or getattr(banned,'view_messages',False):
             raise ValueError('La cuenta vinculada debe seguir teniendo acceso autorizado al grupo o canal.')
+        # Explicit recovery of a managed source only. Never trust mere membership,
+        # an asserted role from the browser, or a stale administrator snapshot.
+        if protected:
+            rights=getattr(participant,'admin_rights',None) or getattr(entity,'admin_rights',None)
+            if not (getattr(member,'is_creator',False) is True or (getattr(member,'is_admin',False) is True and getattr(rights,'change_info',False) is True)):
+                raise ValueError('La recuperación de un grupo propio requiere una cuenta que pueda administrarlo.')
+            return True
+        return False
 
     async def listing(self,actor,archive_id=None):
         self.authorized(actor);await self.schema()
@@ -240,10 +247,11 @@ class PanelArchive:
         await self.scope(actor,uid,source)
         await self.require_archive_confirmation(actor,uid,source,data)
         options={k:bool(data.get(k,True)) for k in ('photos','videos','gifs','captions','replies')}
+        if data.get('recover_managed') is True:options['recover_managed']=True
         if not any(options[k] for k in ('photos','videos','gifs')):raise ValueError('Selecciona fotos, videos o GIF.')
         async with self.p.account(actor,uid) as (client,generation):
             entity=await self.p.target(actor,uid,generation,client,handle)
-            await self.member(actor,uid,source,client,entity)
+            await self.member(actor,uid,source,client,entity,recover_managed=options.get('recover_managed') is True)
             latest=await client.get_messages(entity,limit=1)
             top=int(latest[0].id) if latest else 0
             old=await self.s.repo.pool.fetchrow('SELECT payload,history_before,history_done FROM descarga_panel_archive_sources WHERE bot_id=$1 AND actor=$2 AND uid=$3 AND source=$4',self.s.bot_id,actor,uid,source)
@@ -341,9 +349,9 @@ class PanelArchive:
             VALUES($1,$2,$3,$4,$5) ON CONFLICT(archive_id,target,source,mid) DO UPDATE SET payload=EXCLUDED.payload""",
             row['id'],target,peer,reply.id,self.s.repo.encode(data))
 
-    async def item(self,row,data,client,entity,m):
+    async def item(self,row,data,client,entity,m,managed_recovery=False):
         from .web_panel import media_info,message_data
-        kind=visual_kind(m,entity);options=data['options']
+        kind=visual_kind(m,entity,managed_recovery);options=data['options']
         if kind and options[{'photo':'photos','video':'videos','gif':'gifs'}[kind]]:
             if await self.s.repo.pool.fetchval('SELECT 1 FROM descarga_panel_archive_items WHERE archive_id=$1 AND mid=$2',row['id'],m.id):return True
             info=media_info(m)
@@ -437,7 +445,7 @@ class PanelArchive:
                 if hasattr(client,'set_receive_updates'):await client.set_receive_updates(False)
                 self.archive_phase='validar origen'
                 entity=await self.p.target(actor,uid,row['generation'],client,data['handle'])
-                await self.member(actor,uid,row['source'],client,entity)
+                managed_recovery=await self.member(actor,uid,row['source'],client,entity,recover_managed=data['options'].get('recover_managed') is True)
                 self.archive_phase='leer historial'
                 await self.state(row['id'],'syncing',30)
                 # Reuse one verified connection for a bounded batch. New arrivals
@@ -460,7 +468,7 @@ class PanelArchive:
                     if index and time.monotonic()>=batch_deadline:break
                     await self.still_enabled(row);await self.foreground()
                     self.archive_phase='guardar archivo'
-                    saved=await self.item(row,data,client,entity,m)
+                    saved=await self.item(row,data,client,entity,m,managed_recovery=managed_recovery is True)
                     field='highwater' if forward else 'history_before'
                     await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET '+field+'=$2,scanned=scanned+1,skipped=skipped+$3,updated=$4 WHERE id=$1',
                         row['id'],m.id,0 if saved else 1,time.time())
@@ -494,7 +502,7 @@ class PanelArchive:
                         except ValueError as exc:
                             # Only fixed, non-sensitive access messages are shown to the owner.
                             allowed=('Origen protegido o no autorizado para respaldo.','El grupo o canal no permite este respaldo.',
-                                'La cuenta vinculada debe seguir teniendo acceso autorizado al grupo o canal.','El origen tiene /lock.',
+                                'La cuenta vinculada debe seguir teniendo acceso autorizado al grupo o canal.','La recuperación de un grupo propio requiere una cuenta que pueda administrarlo.','El origen tiene /lock.',
                                 'El origen tiene una restricción de descarga.','Cuenta no disponible.','Respaldo pausado.',
                                 'El chat no corresponde a esta cuenta. Abre su lista otra vez.',
                                 'El respaldo de una cuenta de otro titular requiere autorización específica de archivo, no solo permiso de revisión.')
