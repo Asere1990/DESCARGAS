@@ -2,7 +2,7 @@ name: NUBE isolated checks
 on:
   push:
     branches:
-      - nube-isolated-20261210
+      - nube-auto-catalog-20261211
 permissions:
   contents: read
 jobs:
