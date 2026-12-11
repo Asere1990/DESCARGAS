@@ -477,12 +477,20 @@ class TelegramPanel:
             if thumb:
                 # Telegram thumbnails are small; never substitute a full video download.
                 if not (getattr(m,'photo',None) or getattr(getattr(m,'document',None),'thumbs',None)):return web.Response(status=204,headers=HEADERS)
-                from .panel_storage import safe_thumbnail_key
+                from .panel_storage import safe_thumbnail_key,digest
+                from .panel_video_thumb import best_video_thumbnail
                 cache_key=safe_thumbnail_key(self.s,uid,generation,utils.get_peer_id(entity),entity,m,info,paid_index,purchase)
+                thumb_size='m' if getattr(m,'photo',None) else 0
+                preview=best_video_thumbnail(m,info,cache_key)
+                if preview is not None:
+                    thumb_size=preview
+                    # Do not reuse the previously cached tiny video thumbnail.
+                    # Archive thumbnails and all photo cache keys remain unchanged.
+                    cache_key=digest('panel-video-thumb-v2',cache_key)
                 data=await self.panel_storage.thumb(cache_key)
                 cache_hit=bool(data)
                 if not data:
-                    data=await client.download_media(m,file=bytes,thumb='m' if getattr(m,'photo',None) else 0)
+                    data=await client.download_media(m,file=bytes,thumb=thumb_size)
                 if not data:return web.Response(status=204,headers=HEADERS)
                 if len(data)>2*1024*1024:raise ValueError('Miniatura demasiado grande.')
                 if not authorized(actor):raise web.HTTPForbidden()

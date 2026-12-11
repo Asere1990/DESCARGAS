@@ -1,0 +1,20 @@
+name: Isolated video thumbnail checks
+on:
+  push:
+    branches:
+      - panel-video-thumb-quality-20261211
+permissions:
+  contents: read
+jobs:
+  thumbnails:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Telethon==1.45.0
+      - run: python -m py_compile descargas_app/web_panel.py descargas_app/panel_video_thumb.py
+      - run: python -m unittest discover -s tests -p test_panel_video_thumb.py -v
+      - run: node --check descargas_app/panel_web/app.js

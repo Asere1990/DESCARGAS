@@ -913,7 +913,7 @@ function panelThumbScope(m){
  if(!panelThumbActor||!account||account.generation==null||!chat||!['group','channel'].includes(chat.type)||!m||m.protected||m.expires_at||m.edited||Array.isArray(m.paid_media)||Number.isInteger(m.paid_index)||!['photo','video'].includes(m.media?.type))return null;
  const source=JSON.stringify([panelThumbActor,String(account.id),String(account.generation),String(chat.id),String(m.id)]);
  const info=m.media;
- return {message:source,key:JSON.stringify([source,m.date,info.type,info.mime,info.size,info.width,info.height,info.duration]),actor:panelThumbActor};
+ return {message:source,key:JSON.stringify([source,m.date,info.type,info.mime,info.size,info.width,info.height,info.duration,...(info.type==='video'?['video-thumb-v2']:[])]),actor:panelThumbActor};
 }
 function panelThumbDB(){
  if(typeof indexedDB==='undefined')return Promise.resolve(null);
