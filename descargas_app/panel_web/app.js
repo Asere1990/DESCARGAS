@@ -2962,13 +2962,14 @@ async function panelArchiveConfigure(){
   const row=el('label');row.className='panel-archive-check';
   const check=el('input');check.type='checkbox';check.checked=item?.options?.[key]!==false;controls[key]=check;row.append(el('span',label),check);box.append(row);
  }
- const explain=el('p','Solo archivos que tienes autorización para conservar del grupo o canal al que pertenece la cuenta vinculada, y sus textos asociados. No se almacenan mensajes independientes ni archivos protegidos, temporales o de pago. El contenido nuevo se sincroniza automáticamente.');explain.className='muted panel-archive-note';box.append(explain);
+ const recoveryRow=el('label');recoveryRow.className='panel-archive-check';const recovery=el('input');recovery.type='checkbox';recovery.checked=item?.options?.recover_managed===true;recoveryRow.append(el('span','Recuperar archivos de un grupo propio que administro'),recovery);box.append(recoveryRow);
+ const explain=el('p','La recuperación de grupos propios requiere que la cuenta vinculada conserve permisos de administración. Solo archivos autorizados; los mensajes con protección individual, temporales o de pago no se almacenan.');explain.className='muted panel-archive-note';box.append(explain);
  let ok=null;
  if(!item){const consent=el('label');consent.className='panel-archive-check';ok=el('input');ok.type='checkbox';consent.append(el('span','Confirmo que tengo autorización para conservar estos archivos.'),ok);box.append(consent);}
  box.append(panelArchiveButton(item?.enabled?'Actualizar respaldo':'Activar respaldo',async()=>{
   if(!item&&!ok?.checked)return notice('Confirma la autorización para conservar el contenido.');
   if(epoch!==scope.epoch||String(account?.id)!==String(scope.account)||chat?.handle!==scope.peer)return notice('La conversación cambió.');
-  const body={account:scope.account,peer:scope.peer,...(!item&&ok?.checked?{authorized:true}:{}),...Object.fromEntries(Object.entries(controls).map(([k,c])=>[k,c.checked]))};
+  const body={account:scope.account,peer:scope.peer,recover_managed:recovery.checked,...(!item&&ok?.checked?{authorized:true}:{}),...Object.fromEntries(Object.entries(controls).map(([k,c])=>[k,c.checked]))};
   await api('archive-configure',body);await panelArchiveRefresh();await panelArchiveConfigure();
  },'panel-archive-primary'));
  if(item?.enabled)box.append(panelArchiveButton('Pausar respaldo',async()=>{await api('archive-configure',{id:item.id,enabled:false});await panelArchiveRefresh();await panelArchiveConfigure();},'panel-archive-secondary'));
