@@ -20,8 +20,8 @@ function mountNube(root, adapter) {
 [data-nube-ui] .nube-grid{display:grid;gap:9px;grid-template-columns:minmax(0,1fr);align-items:end}
 @media (min-width:660px){[data-nube-ui] .nube-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 [data-nube-ui] .nube-field{display:grid;gap:3px;color:#354155;text-transform:none;font-size:13px;margin:0;min-width:0;text-align:left}
-[data-nube-ui] button,[data-nube-ui] select,[data-nube-ui] input[type=search]{font:500 16px/1.25 system-ui,sans-serif;min-height:44px;padding:8px 10px;color:#192b3d;background:#fff;border:1px solid #aab8c8;border-radius:9px;box-shadow:none;margin:0;text-align:left;letter-spacing:normal;text-transform:none}
-[data-nube-ui] input[type=search],[data-nube-ui] select{min-width:0;width:100%;max-width:100%}
+[data-nube-ui] button,[data-nube-ui] select{font:500 16px/1.25 system-ui,sans-serif;min-height:44px;padding:8px 10px;color:#192b3d;background:#fff;border:1px solid #aab8c8;border-radius:9px;box-shadow:none;margin:0;text-align:left;letter-spacing:normal;text-transform:none}
+[data-nube-ui] select{min-width:0;width:100%;max-width:100%}
 [data-nube-ui] button{cursor:pointer;text-align:center;white-space:normal}
 [data-nube-ui] button:disabled,[data-nube-ui] select:disabled,[data-nube-ui] input:disabled{opacity:.57;cursor:default}
 [data-nube-ui] button:focus-visible,[data-nube-ui] input:focus-visible,[data-nube-ui] select:focus-visible,[data-nube-ui] summary:focus-visible{outline:2px solid #1756a3;outline-offset:2px}
@@ -41,17 +41,16 @@ function mountNube(root, adapter) {
 `);
   const system=el("select");
   for(const label of ["DATOS","DESCARGAS"])system.append(option(label,label.toLowerCase()));
-  const search=el("input");search.type="search";search.placeholder="Nombre del grupo o canal";search.autocomplete="off";
   const source=el("select"),folder=el("select"),reload=btn("Actualizar catálogo","nube-quiet");
   const fields=el("div",null,"nube-grid");
-  fields.append(field("Origen",system),field("Buscar grupo o canal",search),field("Grupo o canal",source),field("Carpeta de destino",folder));
-  const add=btn("Añadir a la lista","nube-add"),catalogNotice=status();
+  fields.append(field("Origen",system),field("Seleccionar grupo respaldado",source),field("Carpeta de destino",folder));
+  const add=btn("Añadir transferencia","nube-add"),catalogNotice=status();
   const pick=el("div",null,"nube-block");pick.append(fields,add,catalogNotice,reload);
   const planned=el("details"),summary=el("summary"),draftList=el("div",null,"nube-list");
   planned.append(summary,draftList);planned.hidden=true;
   const consent=el("input");consent.type="checkbox";
   const permission=el("label",null,"nube-consent");permission.append(consent,doc.createTextNode("Tengo permiso para publicar el contenido seleccionado en estas carpetas."));
-  const start=btn("Iniciar transferencias","nube-start"),startNotice=status();
+  const start=btn("Iniciar todas las transferencias","nube-start"),startNotice=status();
   const startResult=status();
   const ready=el("div",null,"nube-block");ready.append(planned,permission,start,startNotice,startResult);
   const transfers=el("section",null,"nube-block"),jobsHeader=split("Transferencias NUBE");
@@ -63,7 +62,6 @@ function mountNube(root, adapter) {
 
   const MAX=50, pending=new Map(), drafts=new Map();
   const tuple=(system,archive,folder)=>JSON.stringify([system,archive,folder]);
-  const normalized=v=>String(v??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
   let disposed=false,loading=false,busy=false,loadToken=0,jobToken=0,groups=[],folders=[],jobs=[],known=false,jobLimit=10,jobTimer,lastRendered="";
   const stateLabels={active:"En seguimiento",paused:"En pausa",stopped:"Detenida",disconnected:"Desconectada",authorization:"Sin autorización",unavailable:"Sin autorización"};
   const actionLabels={pause:"Pausar",resume:"Reanudar",stop:"Detener",disconnect:"Desconectar"};
@@ -73,24 +71,20 @@ function mountNube(root, adapter) {
     const count=drafts.size;
     const duplicate=drafts.has(tuple(system.value,source.value,folder.value));
     add.disabled=busy||loading||!source.value||!folder.value||duplicate||count>=MAX;
-    add.textContent=duplicate?"Ya está en la lista":"Añadir a la lista";
+    add.textContent=duplicate?"Ya está en la lista":"Añadir transferencia";
     start.disabled=busy||!count||!consent.checked;
-    start.textContent=busy?"Iniciando…":count===0?"Iniciar transferencias":"Iniciar "+count+(count===1?" transferencia":" transferencias");
-    system.disabled=consent.disabled=busy;search.disabled=source.disabled=folder.disabled=busy||loading;reload.disabled=busy||loading;
+    start.textContent=busy?"Iniciando…":"Iniciar todas las transferencias"+(count?" ("+count+")":"");
+    system.disabled=consent.disabled=busy;source.disabled=folder.disabled=busy||loading;reload.disabled=busy||loading;
     if(!busy)startNotice.textContent=!count?"Añade al menos un grupo y su carpeta.":!consent.checked?"Confirma el permiso para activar el botón.":"";
   }
   function drawSources(preferred=source.value){
-    const matches=groups.filter(x=>normalized(x.name).includes(normalized(search.value)));
-    source.replaceChildren(option("Selecciona un grupo",""),...matches.map(x=>option(x.name,x.id)));
-    if(matches.some(x=>x.id===preferred))source.value=preferred;
-    if(!loading)catalogNotice.textContent=matches.length===groups.length
-      ?(groups.length?groups.length+(groups.length===1?" respaldo disponible.":" respaldos disponibles."):"No hay respaldos disponibles en este origen.")
-      :matches.length+" de "+groups.length+" respaldos.";
+    source.replaceChildren(option("Seleccionar grupo o canal",""),...groups.map(x=>option(x.name,x.id)));
+    if(groups.some(x=>x.id===preferred))source.value=preferred;
+    if(!loading)catalogNotice.textContent=groups.length?groups.length+(groups.length===1?" respaldo disponible.":" respaldos disponibles."):"No hay respaldos disponibles en este origen.";
     updateButtons();
   }
   async function loadCatalog(switching=false){
     const token=++loadToken,s=system.value,oldSource=switching?"":source.value,oldFolder=folder.value;
-    if(switching)search.value="";
     loading=true;catalogNotice.textContent="Consultando respaldos…";updateButtons();
     try{
       const [g,f]=await Promise.all([adapter.sources(s),adapter.folders()]);
@@ -209,7 +203,7 @@ function mountNube(root, adapter) {
     await loadJobs();
   };
   consent.onchange=()=>{startResult.textContent="";updateButtons();};
-  search.oninput=()=>drawSources();source.onchange=folder.onchange=updateButtons;
+  source.onchange=folder.onchange=updateButtons;
   reload.onclick=()=>loadCatalog();system.onchange=()=>loadCatalog(true);
   jobReload.onclick=loadJobs;more.onclick=()=>{jobLimit+=10;drawJobs(true);};
   drawDrafts();loadCatalog();loadJobs();
