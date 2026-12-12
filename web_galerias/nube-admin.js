@@ -4,7 +4,7 @@ function mountNube(root, adapter) {
   const doc=root.ownerDocument;
   const el=(tag,value,cl)=>{const x=doc.createElement(tag);if(value!=null)x.textContent=value;if(cl)x.className=cl;return x;};
   const btn=(value,cl)=>{const x=el("button",value,cl);x.type="button";return x;};
-  const field=(title,control)=>{const x=el("label",null,"nube-field");x.append(el("span",title),control);return x;};
+  const field=(title,control)=>{const x=el("label",null,"nube-field");control.setAttribute("aria-label",title);x.append(el("span",title),control);return x;};
   const status=()=>{const x=el("p",null,"nube-note");x.setAttribute("role","status");return x;};
   const option=(label,value)=>{const x=el("option",label);x.value=value;return x;};
   const split=(name,cl)=>{const x=el("div",null,"nube-row "+(cl||""));x.append(el("strong",name));return x;};
@@ -84,7 +84,7 @@ function mountNube(root, adapter) {
     source.replaceChildren(option("Selecciona un grupo",""),...matches.map(x=>option(x.name,x.id)));
     if(matches.some(x=>x.id===preferred))source.value=preferred;
     if(!loading)catalogNotice.textContent=matches.length===groups.length
-      ?(groups.length?groups.length+" respaldos disponibles.":"No hay respaldos disponibles en este origen.")
+      ?(groups.length?groups.length+(groups.length===1?" respaldo disponible.":" respaldos disponibles."):"No hay respaldos disponibles en este origen.")
       :matches.length+" de "+groups.length+" respaldos.";
     updateButtons();
   }
