@@ -25,6 +25,8 @@ MIMES = {"image/jpeg": ("photo", ".jpg"), "image/png": ("photo", ".png"),
          "video/webm": ("video", ".webm"), "video/quicktime": ("video", ".mov")}
 MAX_BYTES = 2 * 1024**3
 MAX_THUMB = 2 * 1024**2
+# NUBE only: bound concurrent streaming copies so other uploads keep capacity.
+COPY_PARALLEL = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wg_nube_jobs(
     id UUID PRIMARY KEY, actor BIGINT NOT NULL, system TEXT NOT NULL,
@@ -247,9 +249,11 @@ async def operation(g, uid, op, data):
 async def claim(g):
     now=time.time()
     return await g.db().fetchrow("""
-        WITH picked AS (SELECT id FROM wg_nube_jobs
-            WHERE state='active' AND next_at<=$1 AND lease_until<$1
-            ORDER BY next_at,updated FOR UPDATE SKIP LOCKED LIMIT 1)
+        WITH picked AS (SELECT j.id FROM wg_nube_jobs j
+            WHERE j.state='active' AND j.next_at<=$1 AND j.lease_until<$1
+            AND (j.scan_due<=$1 OR EXISTS(SELECT 1 FROM wg_nube_items i
+                WHERE i.job=j.id AND i.state='pending' AND i.retry_at<=$1))
+            ORDER BY j.next_at,j.updated,j.id FOR UPDATE SKIP LOCKED LIMIT 1)
         UPDATE wg_nube_jobs j SET lease=$2,lease_until=$3
         FROM picked WHERE j.id=picked.id RETURNING j.*
     """,now,uuid.uuid4().hex,now+180)
@@ -388,33 +392,42 @@ async def copy(g, client, job, row):
                 UPDATE wg_nube_items SET media_id=$3,state='ready',error='' WHERE job=$1 AND mid=$2
             """,job["id"],item["mid"],media)
 
+async def retry_item(g, job, row, exc):
+    await g.db().execute("""
+        UPDATE wg_nube_items SET attempts=attempts+1,retry_at=$3,error=$4
+        WHERE job=$1 AND mid=$2 AND state='pending'
+        AND EXISTS(SELECT 1 FROM wg_nube_jobs j WHERE j.id=$1 AND
+                   j.state='active' AND j.lease=$5 AND j.lease_until>$6)
+    """,job["id"],row["mid"],time.time()+min(1800,30*(2**min(6,row["attempts"]))),
+        "Copia no confirmada ("+type(exc).__name__+")",job["lease"],time.time())
+
 async def tick(g, client):
     job=await claim(g)
     if not job:
-        return
-    delay=5
+        return False
+    delay=0
     error=""
     try:
         await active(g,job)
         if job["scan_due"]<=time.time():
             await scan(g,client,job)
-        row=await g.db().fetchrow("""
+        await active(g,job)
+        batch=await g.db().fetch("""
             SELECT * FROM wg_nube_items WHERE job=$1 AND state='pending' AND retry_at<=$2
-            ORDER BY mid LIMIT 1
-        """,job["id"],time.time())
-        if row:
-            try:
-                await copy(g,client,job,row)
-            except (SourceDenied,Interrupted,asyncio.CancelledError):
-                raise
-            except Exception as exc:
-                await g.db().execute("""
-                    UPDATE wg_nube_items SET attempts=attempts+1,retry_at=$3,error=$4
-                    WHERE job=$1 AND mid=$2 AND state='pending'
-                """,job["id"],row["mid"],time.time()+min(1800,30*(2**min(6,row["attempts"]))),
-                    "Copia no confirmada ("+type(exc).__name__+")")
-        else:
-            delay=15
+            ORDER BY mid LIMIT $3
+        """,job["id"],time.time(),COPY_PARALLEL)
+        # Each coroutine owns a different item; all settle before releasing
+        # the job lease. Existing file verification and transactional publication
+        # are retained inside copy(). Retry only the failed item.
+        outcomes=await asyncio.gather(
+            *(copy(g,client,job,row) for row in batch),return_exceptions=True)
+        for kind in (asyncio.CancelledError,SourceDenied,Interrupted):
+            for result in outcomes:
+                if isinstance(result,kind):
+                    raise result
+        for row,result in zip(batch,outcomes):
+            if isinstance(result,Exception):
+                await retry_item(g,job,row,result)
     except SourceDenied:
         await g.db().execute("""
             UPDATE wg_nube_jobs SET state='unavailable',error='Permiso de origen revocado o caducado.'
@@ -432,18 +445,22 @@ async def tick(g, client):
             UPDATE wg_nube_jobs SET lease='',lease_until=0,next_at=$3,updated=$4,
                error=CASE WHEN state='active' THEN $5 ELSE error END WHERE id=$1 AND lease=$2
         """,job["id"],job["lease"],time.time()+delay,time.time(),error)
+    return True
 
 async def run(g):
     if not enabled():
         return
     async with http() as client:
         while not g.closed:
+            worked=False
             try:
                 if g.ready and g.storage.ready:
                     await schema(g)
-                    await tick(g,client)
+                    worked=await tick(g,client)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 LOG.warning("NUBE postponed (%s)",type(exc).__name__)
-            await asyncio.sleep(5)
+            # No delay between successful batches; poll only when genuinely idle.
+            # Yield control without pausing other app tasks.
+            await asyncio.sleep(0 if worked else 2)
