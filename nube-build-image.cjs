@@ -8,6 +8,6 @@ const {spawnSync}=require("node:child_process");
  if(!data?.username||!data?.password)throw Error("Registry authorization unavailable");
  const login=spawnSync("docker",["login","registry.cloudflare.com","--username",data.username,"--password-stdin"],{input:data.password,stdio:["pipe","inherit","inherit"]});
  if(login.status!==0)throw Error("Registry login failed");
- const r=spawnSync("cf",["containers","build",".","--tag","web-galerias:nube-auto-catalog-20261211","--push"],{stdio:"inherit"});
+ const r=spawnSync("cf",["containers","build",".","--tag","web-galerias:nube-transferencias-20261212","--push"],{stdio:"inherit"});
  process.exit(r.status===null?1:r.status);
 })().catch(e=>{console.error(e.message);process.exit(1);});

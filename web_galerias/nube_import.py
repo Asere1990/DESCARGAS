@@ -166,11 +166,15 @@ async def operation(g, uid, op, data):
                 for x in result["items"][:500] if valid_archive(x.get("id"))]}
         if op == "admin-nube-jobs":
             rows=await g.db().fetch("""
-                SELECT j.*,COALESCE(s.imported,0) AS imported,COALESCE(s.pending,0) AS pending,
-                   COALESCE(s.failed,0) AS failed FROM wg_nube_jobs j
+                SELECT j.*,f.name AS folder_name,(f.id IS NOT NULL AND f.active AND
+                   NOT EXISTS (SELECT 1 FROM wg_folder_sources fs WHERE fs.source_folder=j.folder)) AS folder_available,
+                   COALESCE(s.imported,0) AS imported,COALESCE(s.pending,0) AS pending,
+                   COALESCE(s.unsupported,0) AS unsupported,COALESCE(s.retrying,0) AS retrying
+                FROM wg_nube_jobs j LEFT JOIN wg_folders f ON f.id=j.folder
                 LEFT JOIN LATERAL (SELECT count(*) FILTER(WHERE state='ready') imported,
                    count(*) FILTER(WHERE state='pending') pending,
-                   count(*) FILTER(WHERE state='unsupported' OR error<>'') failed
+                   count(*) FILTER(WHERE state='unsupported') unsupported,
+                   count(*) FILTER(WHERE state='pending' AND error<>'') retrying
                    FROM wg_nube_items WHERE job=j.id) s ON TRUE
                 WHERE j.actor=$1 ORDER BY j.updated DESC LIMIT 500
             """,uid)
@@ -180,7 +184,10 @@ async def operation(g, uid, op, data):
                          "stopped":["resume","disconnect"],"unavailable":["resume","disconnect"],
                          "disconnected":[]}.get(r["state"],[])
                 out.append({"id":str(r["id"]),"name":r["name"],"state":r["state"],
-                  "imported":int(r["imported"]),"pending":int(r["pending"]),"failed":int(r["failed"]),
+                  "imported":int(r["imported"]),"pending":int(r["pending"]),
+                  "unsupported":int(r["unsupported"]),"retrying":int(r["retrying"]),
+                  "system":r["system"],"folder":str(r["folder"]),"folder_name":r["folder_name"],
+                  "folder_available":r["folder_available"],"scan_pending":bool(not r["scan_due"] or r["cursor"]),
                   "error":r["error"],"actions":actions})
             return {"items":out}
         if op == "admin-nube-start":
@@ -195,32 +202,37 @@ async def operation(g, uid, op, data):
             folder_set={x["id"] for x in await folders(g)}
             selected=[]
             for item in items:
-                archive,folder=item.get("archive"),str(item.get("folder",""))
+                if not isinstance(item,dict):
+                    raise ValueError("Selección inválida.")
+                archive,folder=str(item.get("archive","")),str(item.get("folder",""))
                 if archive not in allowed or folder not in folder_set:
                     raise web.HTTPForbidden(text="Grupo o carpeta no autorizados.")
                 selected.append((archive,int(folder)))
             if len(set(selected))!=len(selected):
                 raise ValueError("Selección duplicada.")
+            created=0
             async with g.db().acquire() as conn:
                 async with conn.transaction():
                     for archive,folder in selected:
-                        await conn.execute("""
+                        result=await conn.execute("""
                             INSERT INTO wg_nube_jobs(id,actor,system,archive,folder,name,updated)
                             VALUES($1,$2,$3,$4,$5,$6,$7)
-                            ON CONFLICT(actor,system,archive,folder) DO UPDATE SET
-                            state='active',error='',next_at=0,scan_due=0,updated=EXCLUDED.updated
+                            ON CONFLICT(actor,system,archive,folder) DO NOTHING
                         """,uuid.uuid4(),uid,system,archive,folder,allowed[archive],time.time())
-            return {"ok":True}
+                        created+=result=="INSERT 0 1"
+            return {"ok":True,"created":created}
         if op == "admin-nube-control":
             job=uuid.UUID(str(data.get("id")))
             action=data.get("action")
             state={"pause":"paused","resume":"active","stop":"stopped","disconnect":"disconnected"}.get(action)
             if not state:
                 raise ValueError("Acción inválida.")
+            allowed={"pause":["active"],"resume":["paused","stopped","unavailable"],
+                     "stop":["active","paused"],"disconnect":["active","paused","stopped","unavailable"]}
             result=await g.db().execute("""
-                UPDATE wg_nube_jobs SET state=$3,updated=$4,next_at=0,error=''
-                WHERE id=$1 AND actor=$2 AND state<>'disconnected'
-            """,job,uid,state,time.time())
+                UPDATE wg_nube_jobs SET state=$3,lease='',updated=$4,next_at=0,error=''
+                WHERE id=$1 AND actor=$2 AND state=ANY($5::text[])
+            """,job,uid,state,time.time(),allowed[action])
             if result=="UPDATE 0":
                 raise web.HTTPNotFound()
             return {"ok":True}
