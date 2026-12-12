@@ -19,6 +19,7 @@ from .moderation import authorized,ensure_allowed
 from .protected import sources as protected_sources
 from .panel_storage import digest,safe_thumbnail_key
 from .panel_metadata import PanelMetadataBackup
+from .panel_archive_progress import ArchiveGalleryCounters
 
 LOG=logging.getLogger(__name__)
 
@@ -123,6 +124,7 @@ class PanelArchive:
         self.limit=max(1,min(2_000_000_000_000,int(os.getenv('PANEL_ARCHIVE_LIMIT_BYTES','1000000000000'))))
         self.running=None;self.archive_phase='preparing';self.metadata_backup=PanelMetadataBackup(self)
         self._archive_priority_until=0;self._archive_priority_busy=False
+        self.gallery_counters=ArchiveGalleryCounters()
 
     async def start(self,app):
         if self.storage.ready:
@@ -212,6 +214,7 @@ class PanelArchive:
                 'name':data['name'],'kind':data['kind'],'options':data['options'],'enabled':row['enabled'],
                 'state':row['state'],'history_done':row['history_done'],'scanned':row['scanned'],
                 'skipped':row['skipped'],'updated':row['updated'],'last_error':row['last_error'],
+                'gallery_totals':self.gallery_counters.cached(row),
                 'next_run':row['next_run'],'telegram_wait_until':row['telegram_wait_until'],
                 'last_saved_at':row.get('last_saved_at'),
                 'telegram_pause_started_at':row.get('display_pause_started_at',row.get('telegram_pause_started_at')),
@@ -434,6 +437,10 @@ class PanelArchive:
         await self.s.repo.pool.execute('UPDATE descarga_panel_archive_items SET comment_cursor=$3,comment_due=$4 WHERE archive_id=$1 AND mid=$2',row['id'],mid,cursor,time.time()+delay)
         return True
 
+    async def update_gallery_totals(self,row,client,entity):
+        if self._archive_priority_busy or self.p.slots._value<2 or self.p.transfers._value<2:return
+        await self.gallery_counters.refresh(row,client,entity)
+
     async def step(self,row):
         data=self.s.repo.decode(row['payload']);actor,uid=row['actor'],row['uid'];marker=ACTOR.set(actor)
         try:
@@ -458,10 +465,12 @@ class PanelArchive:
                     rows=await client.get_messages(entity,offset_id=row['history_before'],limit=48);forward=False
                     if not rows:
                         await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET history_done=TRUE WHERE id=$1',row['id'])
-                        await self.state(row['id'],'current',15);return
+                        await self.state(row['id'],'current',15)
+                        await self.update_gallery_totals(row,client,entity);return
                 else:
                     if data['options']['replies'] and getattr(entity,'broadcast',False):await self.comments(row,client,entity)
-                    await self.state(row['id'],'current',15);return
+                    await self.state(row['id'],'current',15)
+                    await self.update_gallery_totals(row,client,entity);return
                 for index,m in enumerate(rows):
                     # Finish an in-flight file, but yield between files so other
                     # groups and normal operations get a chance to run.
@@ -473,6 +482,7 @@ class PanelArchive:
                     await self.s.repo.pool.execute('UPDATE descarga_panel_archive_sources SET '+field+'=$2,scanned=scanned+1,skipped=skipped+$3,updated=$4 WHERE id=$1',
                         row['id'],m.id,0 if saved else 1,time.time())
                 await self.state(row['id'],'syncing',1)
+                await self.update_gallery_totals(row,client,entity)
         finally:ACTOR.reset(marker)
 
     async def loop(self):
