@@ -2863,9 +2863,43 @@ function panelArchiveTime(value){
  const n=Number(value);if(!Number.isFinite(n)||n<=0)return '';
  return new Date(n*1000).toLocaleString('es',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 }
+function panelArchiveCount(n){return n.toLocaleString('es');}
+function panelArchiveTotal(item,key){
+ const n=item.gallery_totals?.[key];return Number.isSafeInteger(n)&&n>=0?n:null;
+}
+function panelArchiveCounts(item){
+ const labels={photos:'fotos',videos:'videos',gifs:'GIF'};
+ const parts=Object.entries(labels).map(([key,label])=>{
+  const done=Number(item[key]||0),saved=panelArchiveCount(done),total=panelArchiveTotal(item,key);
+  if(total===null)return saved+' '+label;
+  const approx=item.gallery_totals?.approximate?.includes(key)?'≈ ':'';
+  const available=approx+panelArchiveCount(total);
+  return done>total?saved+' '+label+' respaldados ('+available+' en la galería)':saved+' de '+available+' '+label;
+ });
+ return [...parts,panelArchiveBytes(item.bytes)].join(' · ');
+}
+function panelArchiveProgress(item){
+ const confirmed=panelArchiveCount(Number(item.files||0))+' mensajes respaldados en R2';
+ const enabled=['photos','videos','gifs'].filter(key=>item.options?.[key]!==false);
+ let total=0,saved=0;
+ for(const key of enabled){
+  const n=panelArchiveTotal(item,key),done=Number(item[key]||0);
+  if(n===null||done>n)return confirmed+' · Porcentaje por confirmar';
+  total+=n;saved+=done;
+ }
+ if(!enabled.length||!total)return confirmed;
+ const pct=Math.floor(1000*saved/total)/10;
+ const approx=item.gallery_totals?.approximate?.some(key=>enabled.includes(key));
+ return confirmed+' · '+(approx?'≈ ':'')+panelArchiveCount(pct)+' % respaldado';
+}
 function panelArchiveStatusText(item,mode,now){
- if(mode==='counts')return item.photos+' fotos · '+item.videos+' videos · '+item.gifs+' GIF · '+panelArchiveBytes(item.bytes);
- if(mode==='scan')return item.scanned+' mensajes revisados';
+ if(mode==='counts')return panelArchiveCounts(item);
+ if(mode==='progress')return panelArchiveProgress(item);
+ if(mode==='documents'){
+  const n=panelArchiveTotal(item,'documents');
+  const approx=item.gallery_totals?.approximate?.includes('documents')?'≈ ':'';
+  return n===null?'':'Archivos (documentos) en la galería: '+approx+panelArchiveCount(n);
+ }
  if(mode==='last-file')return 'Último archivo confirmado: '+(panelArchiveTime(item.last_saved_at)||(item.files?'Hora no registrada todavía':'Ninguno'));
  if(mode==='last-update')return 'Última actualización del respaldo: '+(panelArchiveTime(item.updated)||'Sin registro');
  if(mode==='pause'){
@@ -2903,13 +2937,13 @@ function panelArchiveTick(){
   const item=panelArchiveRows.find(x=>String(x.id)===node.dataset.archiveStatus);
   if(!item)continue;
   const label=panelArchiveStatusText(item,node.dataset.archiveStatusMode,now);
-  if(node.textContent!==label)node.textContent=label;if(node.dataset.archiveStatusMode==='pause')node.hidden=!label;
+  if(node.textContent!==label)node.textContent=label;if(['pause','documents'].includes(node.dataset.archiveStatusMode))node.hidden=!label;
  }
 }
 function panelArchiveBindStatus(node,item,mode){
  if(!item)return;
  node.dataset.archiveStatus=String(item.id);node.dataset.archiveStatusMode=mode;
- node.textContent=panelArchiveStatusText(item,mode,panelArchiveNow());if(mode==='pause')node.hidden=!node.textContent;
+ node.textContent=panelArchiveStatusText(item,mode,panelArchiveNow());if(['pause','documents'].includes(mode))node.hidden=!node.textContent;
 }
 function panelArchiveScheduleStatus(serial){
  clearTimeout(panelArchivePoll);
@@ -2989,15 +3023,15 @@ async function panelArchiveList(){
    if(paused.length&&item===paused[0])box.append(el('strong','Respaldos pausados · '+paused.length));
    const card=el('div');card.className='panel-archive-card';
    const title=el('strong',item.name);const detail=el('small');panelArchiveBindStatus(detail,item,'list');
-   const counts=el('small'),scan=el('small'),last=el('small'),updated=el('small'),pause=el('small');
-   panelArchiveBindStatus(counts,item,'counts');panelArchiveBindStatus(scan,item,'scan');
+   const counts=el('small'),progress=el('small'),documents=el('small'),last=el('small'),updated=el('small'),pause=el('small');
+   panelArchiveBindStatus(counts,item,'counts');panelArchiveBindStatus(progress,item,'progress');panelArchiveBindStatus(documents,item,'documents');
    panelArchiveBindStatus(last,item,'last-file');panelArchiveBindStatus(updated,item,'last-update');panelArchiveBindStatus(pause,item,'pause');
    const actions=el('div');actions.className='panel-archive-actions';
    actions.append(panelArchiveButton('Abrir galería',()=>panelArchiveGallery(item),'panel-archive-primary'));
    if(item.enabled)actions.append(panelArchiveButton('Pausar',async()=>{await api('archive-configure',{id:item.id,enabled:false});await draw();},'panel-archive-secondary'));
    const refresh=panelArchiveButton('Actualizar',async()=>{refresh.disabled=true;try{await panelArchiveRefresh(item.id);}finally{refresh.disabled=false;}},'panel-archive-secondary');
    refresh.setAttribute('aria-label','Actualizar estado de '+item.name);actions.append(refresh);
-   card.append(title,detail,counts,scan,last,updated,pause,actions);box.append(card);
+   card.append(title,detail,counts,progress,documents,last,updated,pause,actions);box.append(card);
   }
   clearTimeout(panelArchivePoll);if(serial===panelArchiveLoadSerial&&panelArchiveDialog?.open)panelArchivePoll=setTimeout(poll,7000);
  };
