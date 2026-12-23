@@ -22,7 +22,7 @@ def source_id(entity):
     return peer if -(2**63) < peer < 0 else None
 
 
-async def collect(client, uid):
+async def collect(client, uid, directory=None):
     me = await client.get_me()
     if not me or me.id != uid or getattr(me, 'bot', False):
         raise ValueError('Account identity unavailable')
@@ -32,6 +32,9 @@ async def collect(client, uid):
         peer = source_id(dialog.entity)
         if peer is not None:
             found.add(peer)
+            if directory is not None:
+                kind = 'channel' if getattr(dialog.entity, 'broadcast', False) else 'group'
+                directory[str(peer)] = [kind, str(getattr(dialog.entity, 'title', '') or '')[:180]]
     return found
 
 
@@ -53,7 +56,9 @@ async def scan(service, uid):
             try:
                 async with asyncio.timeout(35):
                     await client.connect()
-                    return await collect(client, uid)
+                    directory = {}
+                    ids = await collect(client, uid, directory)
+                    return ids, directory
             finally:
                 await client.disconnect()
         finally:
@@ -63,7 +68,7 @@ async def scan(service, uid):
 async def protect(service, ids):
     if any(type(i) is not int or not -(2**63) < i < 0 for i in ids):
         raise ValueError('Invalid protected ID')
-    missing = ids - sources()
+    missing = ids - sources() - policy_editor.extra('excluded_protected')
     if not missing:
         return set()
     return await policy_editor._merge(service, 'protegidos', missing)
@@ -88,9 +93,13 @@ async def watch(service):
             if found is None:
                 delay = 15
             else:
-                added = await protect(service, found)
+                ids, directory = found
+                added = await protect(service, ids)
+                if directory is not None:
+                    from .gallery_protection import remember_dialogs
+                    await remember_dialogs(service, directory)
                 if first or added:
-                    LOG.warning('Protected dialogs checked=%d added=%d', len(found), len(added))
+                    LOG.warning('Protected dialogs checked=%d added=%d', len(ids), len(added))
                 first = False
         except asyncio.CancelledError:
             raise

@@ -33,7 +33,9 @@ async def refresh(s):
     global EXTRA
     raw=await s.repo.setting(KEY)
     data=json.loads(raw or '{}')
-    EXTRA={name:_stored_ids(name,values) for name,values in data.items() if name in NAMES}
+    updated={name:_stored_ids(name,values) for name,values in data.items() if name in NAMES}
+    updated['excluded_protected']=_stored_ids('protegidos',data.get('excluded_protected',[]))
+    EXTRA=updated
 
 async def sync(s):
     if getattr(s,'role',None)=='web' and os.getenv('DESCARGAS_PROTECT_ACCOUNT_ID'):
@@ -48,14 +50,21 @@ async def sync(s):
 async def append(s,actor,name,text):
     from .creator_access import police
     if not police(actor):raise ValueError('Solo admins.txt puede editar estas listas.')
-    return await _merge(s,name,parse(name,text))
+    return await _merge(s,name,parse(name,text),manual=True)
 
-async def _merge(s,name,values):
+async def _merge(s,name,values,*,manual=False):
     async with s.repo.pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute('SELECT pg_advisory_xact_lock(753,1)')
             raw=await conn.fetchval('SELECT value FROM descarga_settings WHERE key=$1',KEY)
             data=json.loads(raw or '{}');before=set(data.get(name,[]))
+            if name=='protegidos':
+                excluded=set(data.get('excluded_protected',[]))
+                if manual:
+                    data['excluded_protected']=sorted(excluded-values)
+                else:
+                    values=values-excluded
+                    if not values-before:return set()
             data[name]=sorted(before|values)
             await conn.execute('INSERT INTO descarga_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value',KEY,json.dumps(data))
     await refresh(s)

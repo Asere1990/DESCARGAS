@@ -82,7 +82,7 @@ class DialogProtectionTests(unittest.IsolatedAsyncioTestCase):
             if checks.await_count==2:
                 service.stopping=True
         with patch.dict(os.environ,{'DESCARGAS_PROTECT_ACCOUNT_ID':'44','DESCARGAS_PROTECT_INITIAL':'-72'}), \
-             patch.object(watcher,'scan',side_effect=[{-31},{-31,-32}]) as checks, \
+             patch.object(watcher,'scan',side_effect=[({-31},None),({-31,-32},None)]) as checks, \
              patch.object(watcher,'protect',return_value=set()) as add, \
              patch.object(asyncio,'sleep',side_effect=end):
             await watcher.watch(service)

@@ -6,6 +6,8 @@ os.umask(0o077)
 os.environ['DESCARGAS_ROLE']='web'
 app=web.Application(client_max_size=512*1024)
 service=mount(app,prefix='',service_factory=ScaleService)
+from descargas_app.gallery_protection import mount_protection
+mount_protection(app,service)
 from descargas_app.web_panel import mount_panel
 gallery_panel=mount_panel(app,service)
 from descargas_app.gallery_transfer import mount_gallery_transfer

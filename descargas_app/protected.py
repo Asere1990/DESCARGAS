@@ -10,12 +10,15 @@ MESSAGE='Este grupo esta protegido por Telegram, no se puede descargar contenido
 BOT_MESSAGE='Este bot está protegido. No se puede descargar contenido de su chat privado.'
 class ProtectedSource(ValueError):pass
 
-def sources():
+def fixed_sources():
     try:
         values={token for line in FILE.read_text().splitlines() for token in line.split('#',1)[0].replace(',',' ').split()}
     except FileNotFoundError:values=set()
+    return {int(v) for v in values if v.startswith('-') and v[1:].isdigit()}
+
+def sources():
     from .policy_editor import extra
-    return {int(v) for v in values if v.startswith('-') and v[1:].isdigit()} | extra('protegidos')
+    return (fixed_sources() | extra('protegidos')) - extra('excluded_protected')
 
 def require_source(source,uid=None):
     from .creator_access import ACTOR,police
