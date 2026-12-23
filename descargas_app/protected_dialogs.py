@@ -1,0 +1,102 @@
+"""Append only group and channel IDs to the existing protected-source policy."""
+import asyncio
+import logging
+import os
+import time
+
+from telethon import errors, types, utils
+
+from . import policy_editor
+from .protected import sources
+
+LOG = logging.getLogger(__name__)
+
+
+def source_id(entity):
+    if not isinstance(entity, (types.Chat, types.Channel)):
+        return None
+    if any(getattr(entity, flag, False) for flag in
+           ('left', 'kicked', 'deactivated', 'migrated_to')):
+        return None
+    peer = utils.get_peer_id(entity)
+    return peer if -(2**63) < peer < 0 else None
+
+
+async def collect(client, uid):
+    me = await client.get_me()
+    if not me or me.id != uid or getattr(me, 'bot', False):
+        raise ValueError('Account identity unavailable')
+    found = set()
+    # No folder filter: also include archived groups and channels.
+    async for dialog in client.iter_dialogs(ignore_migrated=True):
+        peer = source_id(dialog.entity)
+        if peer is not None:
+            found.add(peer)
+    return found
+
+
+async def scan(service, uid):
+    async with service.repo.pool.acquire() as conn:
+        # Same account lock as the panel and workers, without asking them to yield.
+        if not await conn.fetchval('SELECT pg_try_advisory_lock($1::bigint)', uid):
+            return None
+        try:
+            until = await conn.fetchval(
+                'SELECT max(resume_at) FROM descarga_group_exports WHERE bot_id=$1 AND uid=$2',
+                service.bot_id, uid)
+            if until and until > time.time():
+                return None
+            session = await service.get_session(uid)
+            if not session:
+                raise ValueError('Account disconnected')
+            client = service.client(session)
+            try:
+                async with asyncio.timeout(35):
+                    await client.connect()
+                    return await collect(client, uid)
+            finally:
+                await client.disconnect()
+        finally:
+            await conn.execute('SELECT pg_advisory_unlock($1::bigint)', uid)
+
+
+async def protect(service, ids):
+    if any(type(i) is not int or not -(2**63) < i < 0 for i in ids):
+        raise ValueError('Invalid protected ID')
+    missing = ids - sources()
+    if not missing:
+        return set()
+    return await policy_editor._merge(service, 'protegidos', missing)
+
+
+async def watch(service):
+    first = True
+    while not service.stopping:
+        if not service.ready:
+            await asyncio.sleep(1)
+            continue
+        delay = 60
+        try:
+            uid = int(os.environ['DESCARGAS_PROTECT_ACCOUNT_ID'])
+            if not 0 < uid < 2**63:
+                raise ValueError('Invalid account')
+            if first:
+                initial = os.getenv('DESCARGAS_PROTECT_INITIAL', '').strip()
+                if initial:
+                    await protect(service, policy_editor.parse('protegidos', initial))
+            found = await scan(service, uid)
+            if found is None:
+                delay = 15
+            else:
+                added = await protect(service, found)
+                if first or added:
+                    LOG.warning('Protected dialogs checked=%d added=%d', len(found), len(added))
+                first = False
+        except asyncio.CancelledError:
+            raise
+        except errors.FloodWaitError as exc:
+            delay = max(delay, exc.seconds + 5)
+            LOG.warning('Protected dialogs paused for %d seconds', delay)
+        except Exception as exc:
+            LOG.warning('Protected dialogs delayed (%s)', type(exc).__name__)
+        await asyncio.sleep(delay)

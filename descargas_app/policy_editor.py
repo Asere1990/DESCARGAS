@@ -3,6 +3,7 @@ import asyncio
 import html
 import json
 import logging
+import os
 import re
 import time
 NAMES={'permisos.txt','cuentas.txt','protegidos'}
@@ -19,13 +20,25 @@ def parse(name,text):
     if any(abs(v)>=2**63 or (v>=0 if name=='protegidos' else v<=0) for v in values):raise ValueError('PROTEGIDOS requiere IDs negativos de grupos/canales; las otras listas requieren IDs positivos de usuarios.')
     return values
 
+def _stored_ids(name,values):
+    # 200 is the limit per admin message, not the size of the protected list.
+    if not values:return []
+    if name!='protegidos':return sorted(parse(name,','.join(map(str,values))))
+    ids=set()
+    for i in range(0,len(values),200):
+        ids.update(parse(name,','.join(map(str,values[i:i+200]))))
+    return sorted(ids)
+
 async def refresh(s):
     global EXTRA
     raw=await s.repo.setting(KEY)
     data=json.loads(raw or '{}')
-    EXTRA={name:sorted(parse(name,','.join(map(str,values)))) if values else [] for name,values in data.items() if name in NAMES}
+    EXTRA={name:_stored_ids(name,values) for name,values in data.items() if name in NAMES}
 
 async def sync(s):
+    if getattr(s,'role',None)=='web' and os.getenv('DESCARGAS_PROTECT_ACCOUNT_ID'):
+        from .protected_dialogs import watch
+        s.tasks.append(asyncio.create_task(watch(s)))
     while not s.stopping:
         try:await refresh(s)
         except asyncio.CancelledError:raise
@@ -35,7 +48,9 @@ async def sync(s):
 async def append(s,actor,name,text):
     from .creator_access import police
     if not police(actor):raise ValueError('Solo admins.txt puede editar estas listas.')
-    values=parse(name,text)
+    return await _merge(s,name,parse(name,text))
+
+async def _merge(s,name,values):
     async with s.repo.pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute('SELECT pg_advisory_xact_lock(753,1)')
