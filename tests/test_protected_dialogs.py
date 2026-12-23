@@ -23,8 +23,8 @@ class DialogProtectionTests(unittest.IsolatedAsyncioTestCase):
         photo = types.ChatPhotoEmpty()
         now = datetime.now(timezone.utc)
         group = types.Chat(31, 'g', photo, 2, now, 1)
-        channel = types.Channel(32, 'c', photo, now, broadcast=True)
-        large = types.Channel(33, 'm', photo, now, megagroup=True)
+        channel = types.Channel(32, 'c', photo, now, broadcast=True, has_link=True)
+        large = types.Channel(33, 'm', photo, now, megagroup=True, has_link=True)
         left = types.Channel(34, 'x', photo, now, left=True, broadcast=True)
         old = types.Chat(35, 'x', photo, 2, now, 1, deactivated=True)
         migrated = types.Chat(36, 'x', photo, 2, now, 1, migrated_to=types.InputChannel(33, 1))
@@ -33,7 +33,9 @@ class DialogProtectionTests(unittest.IsolatedAsyncioTestCase):
             for entity in (group, channel, large, left, old, migrated, types.User(7), channel):
                 yield Obj(entity=entity)
         client = Obj(get_me=AsyncMock(return_value=Obj(id=44)), iter_dialogs=dialogs)
-        self.assertEqual(await watcher.collect(client,44), {-31,-1000000000032,-1000000000033})
+        linked = set()
+        self.assertEqual(await watcher.collect(client,44,{},linked), {-31,-1000000000032,-1000000000033})
+        self.assertEqual(linked, {-1000000000033})
         with self.assertRaises(ValueError):
             await watcher.collect(client,45)
 
@@ -82,8 +84,27 @@ class DialogProtectionTests(unittest.IsolatedAsyncioTestCase):
             if checks.await_count==2:
                 service.stopping=True
         with patch.dict(os.environ,{'DESCARGAS_PROTECT_ACCOUNT_ID':'44','DESCARGAS_PROTECT_INITIAL':'-72'}), \
-             patch.object(watcher,'scan',side_effect=[({-31},None),({-31,-32},None)]) as checks, \
-             patch.object(watcher,'protect',return_value=set()) as add, \
+             patch.object(watcher,'scan',side_effect=[({},set()),({'-32':['group','New']},{-32})]) as checks, \
+             patch('descargas_app.gallery_protection.remember_dialogs',return_value={'items':[],'changed':0}) as remember, \
              patch.object(asyncio,'sleep',side_effect=end):
             await watcher.watch(service)
-        self.assertEqual([call.args[1] for call in add.await_args_list],[{-72},{-31},{-31,-32}])
+        self.assertEqual([call.args[2] for call in remember.await_args_list],[set(),{-32}])
+
+    def test_discussion_replacement_and_manual_exclusions(self):
+        from descargas_app.gallery_protection import reconcile
+        data, dynamic, excluded = {}, {-31,-41}, set()
+        labels = {str(i):['group','same title'] for i in (-31,-32,-33,-34,-35)}
+        def observe(gid, members, stamp):
+            return reconcile(data, {'a':dict(channel=-100,group=gid,previous=None,checked=stamp)},
+                             set(map(str,members)),labels,set(),set(),dynamic,excluded)
+        self.assertEqual(observe(-31,[-31],1),{-31})
+        self.assertEqual(observe(-32,[],2),{-31})
+        self.assertEqual(observe(-32,[-32],3),{-32})
+        self.assertEqual(dynamic,{-32,-41})
+        self.assertEqual(observe(-31,[-31],1),{-32})
+        dynamic.remove(-32)
+        excluded.add(-32)
+        self.assertEqual(observe(-32,[-32],4),{-32})
+        self.assertEqual(dynamic,{-41})
+        self.assertEqual(observe(-33,[-33],5),{-33})
+        self.assertEqual(dynamic,{-41,-33})

@@ -1,4 +1,4 @@
-"""Append only group and channel IDs to the existing protected-source policy."""
+"""Protect linked discussion groups through the existing source policy."""
 import asyncio
 import logging
 import os
@@ -22,7 +22,7 @@ def source_id(entity):
     return peer if -(2**63) < peer < 0 else None
 
 
-async def collect(client, uid, directory=None):
+async def collect(client, uid, directory=None, linked=None):
     me = await client.get_me()
     if not me or me.id != uid or getattr(me, 'bot', False):
         raise ValueError('Account identity unavailable')
@@ -32,6 +32,9 @@ async def collect(client, uid, directory=None):
         peer = source_id(dialog.entity)
         if peer is not None:
             found.add(peer)
+            if (linked is not None and getattr(dialog.entity,'megagroup',False)
+                    and getattr(dialog.entity,'has_link',False) and not getattr(dialog.entity,'broadcast',False)):
+                linked.add(peer)
             if directory is not None:
                 kind = 'channel' if getattr(dialog.entity, 'broadcast', False) else 'group'
                 directory[str(peer)] = [kind, str(getattr(dialog.entity, 'title', '') or '')[:180]]
@@ -57,8 +60,9 @@ async def scan(service, uid):
                 async with asyncio.timeout(35):
                     await client.connect()
                     directory = {}
-                    ids = await collect(client, uid, directory)
-                    return ids, directory
+                    linked = set()
+                    await collect(client, uid, directory, linked)
+                    return directory, linked
             finally:
                 await client.disconnect()
         finally:
@@ -85,21 +89,15 @@ async def watch(service):
             uid = int(os.environ['DESCARGAS_PROTECT_ACCOUNT_ID'])
             if not 0 < uid < 2**63:
                 raise ValueError('Invalid account')
-            if first:
-                initial = os.getenv('DESCARGAS_PROTECT_INITIAL', '').strip()
-                if initial:
-                    await protect(service, policy_editor.parse('protegidos', initial))
             found = await scan(service, uid)
             if found is None:
                 delay = 15
             else:
-                ids, directory = found
-                added = await protect(service, ids)
-                if directory is not None:
-                    from .gallery_protection import remember_dialogs
-                    await remember_dialogs(service, directory)
-                if first or added:
-                    LOG.warning('Protected dialogs checked=%d added=%d', len(ids), len(added))
+                directory, linked = found
+                from .gallery_protection import remember_dialogs
+                result = await remember_dialogs(service, directory, linked)
+                if first or result['changed']:
+                    LOG.warning('Discussion groups checked=%d linked=%d changed=%d', len(result['items']), len(linked), result['changed'])
                 first = False
         except asyncio.CancelledError:
             raise
