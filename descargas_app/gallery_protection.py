@@ -8,6 +8,7 @@ import time
 from aiohttp import web
 from . import policy_editor as policies
 from .protected import fixed_sources
+from .combo_discussions import COMBOS, DIRECT_CHANNEL
 
 DIRECTORY = 'protected-dialog-directory-v1'
 
@@ -17,13 +18,14 @@ async def read_directory(service):
     return service.repo.decode(raw.encode()) if raw else {}
 
 
-async def remember_dialogs(service, current, linked=()):
+async def remember_dialogs(service, current, linked=(), peers=None):
     previous = await read_directory(service)
     now = int(time.time())
     known = {**previous.get('known', {}), **current}
     present = sorted(current)
     payload = {'known': known, 'present': present, 'linked': sorted(linked), 'updated': now}
-    if (any(previous.get(k) != payload[k] for k in ('known','present','linked'))
+    payload['peers'] = peers or previous.get('peers', {})
+    if (any(previous.get(k) != payload[k] for k in ('known','present','linked','peers'))
             or now - previous.get('updated', 0) >= 300):
         await service.repo.set_setting(DIRECTORY, service.repo.encode(payload).decode())
     return await manage(service, {'action':'scan'}, snapshot=payload)
@@ -56,11 +58,42 @@ def _links(values):
     return pairs
 
 
-def reconcile(data, links, present, labels, linked, fixed, dynamic, excluded):
-    # Keep the last confirmed ID during disconnections, empty scans and delayed restores.
-    # Telegram's linked megagroup flag also catches new discussion groups between
-    # Gallery refreshes. Neither a plain group nor the channel itself qualifies.
+def verified_updates(data, links, directory):
+    # Keep the membership-only groups even if their Gallery aliases have no
+    # linked_chat_id. No group or channel is identified by its display title.
     active = data.setdefault('discussion_groups', {})
+    targets = data.setdefault('discussion_targets', {})
+    result = {name:row for name,row in links.items() if name in COMBOS}
+    for name in (set(active) | set(targets)) - COMBOS.keys():
+        active.pop(name,None)
+        targets.pop(name,None)
+    for name,(gid,channel,previous) in COMBOS.items():
+        if name not in targets:
+            targets[name] = dict(channel=channel,group=gid,previous=previous,checked=0)
+    # Use a newly verified channel/group pair to follow a group replacement
+    # even when Gallery does not keep a publication history for that channel.
+    peers = directory.get('peers',{})
+    for name, row in targets.items():
+        known = active.get(name,row['group'])
+        if not row['channel'] and str(known) in peers:
+            row['channel'] = peers[str(known)][0]
+        if not row['channel']:
+            continue
+        for key, (channel,stamp) in peers.items():
+            if channel != row['channel'] or int(key)==known or key not in directory.get('present',[]):
+                continue
+            if stamp <= max(row['checked'],result.get(name,{}).get('checked',0)):
+                continue
+            result[name] = dict(channel=channel,group=int(key),previous=known,checked=stamp)
+    return result
+
+
+def reconcile(data, links, present, labels, linked, fixed, dynamic, excluded, *, directory=None):
+    # The only direct channel in the five combos is Artemisa. Missing dialogs,
+    # delayed syncs and empty scans never remove a previously verified source.
+    active = data.setdefault('discussion_groups', {})
+    if directory is not None:
+        links = verified_updates(data,links,directory)
     retired = set(data.get('retired_discussions', []))
     incoming = data.setdefault('discussion_targets', {})
     for name, record in links.items():
@@ -90,7 +123,15 @@ def reconcile(data, links, present, labels, linked, fixed, dynamic, excluded):
     excluded.update(superseded)
     data['retired_discussions'] = sorted(retired)
     auto = {gid for gid in linked if str(gid) in present and labels.get(str(gid),[''])[0]=='group'}
-    scope = live | (auto - retired)
+    if directory is None:
+        scope = live | (auto - retired)
+    else:
+        scope = live | {DIRECT_CHANNEL}
+        # Pre-existing chats outside the combos retain their existing policy.
+        # Protect a new linked discussion promptly while its pairing is verified.
+        initial = data.setdefault('prior_noncombo_discussions', sorted(auto - live - retired))
+        pending = auto - retired - set(initial) - live
+        dynamic.update(pending - excluded - fixed)
     dynamic.update(scope - excluded - fixed)
     data['discussion_scope'] = sorted(scope)
     return scope
@@ -128,7 +169,7 @@ async def manage(service, body, *, snapshot=None):
             if time.time()-directory.get('updated',0)>420:
                 present = set()
             scope = reconcile(data, links, present, labels, directory.get('linked', []),
-                              fixed, dynamic, excluded)
+                              fixed, dynamic, excluded, directory=directory)
         if not ids.issubset(scope):
             raise ValueError('unknown discussion')
         if action == 'remove':
@@ -152,6 +193,8 @@ async def manage(service, body, *, snapshot=None):
     for peer in sorted(scope):
         key = str(peer)
         kind, title = labels.get(key, ['group', ''])
+        if peer == DIRECT_CHANNEL:
+            kind, title = 'channel', title or 'Diosas de Artemisa'
         items.append(dict(id=key, kind=kind, title=title or 'Nombre no disponible',
                           present=key in present, protected=peer in after))
     return dict(ok=True, items=items, changed=len(changed), updated=directory.get('updated', 0))

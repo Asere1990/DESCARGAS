@@ -84,7 +84,7 @@ class DialogProtectionTests(unittest.IsolatedAsyncioTestCase):
             if checks.await_count==2:
                 service.stopping=True
         with patch.dict(os.environ,{'DESCARGAS_PROTECT_ACCOUNT_ID':'44','DESCARGAS_PROTECT_INITIAL':'-72'}), \
-             patch.object(watcher,'scan',side_effect=[({},set()),({'-32':['group','New']},{-32})]) as checks, \
+             patch.object(watcher,'scan',side_effect=[({},set(),{}),({'-32':['group','New']},{-32},{})]) as checks, \
              patch('descargas_app.gallery_protection.remember_dialogs',return_value={'items':[],'changed':0}) as remember, \
              patch.object(asyncio,'sleep',side_effect=end):
             await watcher.watch(service)
@@ -108,3 +108,31 @@ class DialogProtectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dynamic,{-41})
         self.assertEqual(observe(-33,[-33],5),{-33})
         self.assertEqual(dynamic,{-41,-33})
+
+    def test_combo_scope_direct_channel_and_unlisted_groups(self):
+        from descargas_app.gallery_protection import COMBOS, DIRECT_CHANNEL, reconcile
+        ids={r[0] for r in COMBOS.values()}
+        self.assertEqual(len(ids),25)
+        groups=ids | {-101,-102}
+        labels={str(k):['group','same name'] for k in groups}
+        labels[str(DIRECT_CHANNEL)]=['channel','Artemisa']
+        data, dynamic, excluded = {}, set(), set()
+        extra=COMBOS['combo_cubalseros'][0]
+        directory={'present':list(labels), 'peers':{str(extra):[-500,10]}}
+        def scan():
+            return reconcile(data,{},set(directory['present']),labels,groups,set(),dynamic,excluded,directory=directory)
+        self.assertEqual(scan(),ids|{DIRECT_CHANNEL})
+        self.assertEqual(dynamic,ids|{DIRECT_CHANNEL})
+        groups.add(-103)
+        labels['-103']=['group','same name']
+        directory['peers']['-103']=[-500,20]
+        directory['present'].append('-103')
+        self.assertEqual(scan(),(ids-{extra})|{-103,DIRECT_CHANNEL})
+        self.assertNotIn(extra,dynamic)
+        self.assertIn(extra,excluded)
+        excluded.update([-103,DIRECT_CHANNEL])
+        dynamic.difference_update(excluded)
+        scan()
+        self.assertNotIn(-103,dynamic)
+        self.assertNotIn(DIRECT_CHANNEL,dynamic)
+        self.assertFalse({-101,-102} & dynamic)

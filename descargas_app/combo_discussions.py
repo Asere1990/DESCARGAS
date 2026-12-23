@@ -1,0 +1,30 @@
+# Confirmed combo membership, 23 Gallery pairs plus two membership-only groups.
+# Values are bootstrap IDs, never a reason to undo a newer confirmed link.
+DIRECT_CHANNEL = -1002641640398  # Diosas de Artemisa
+COMBOS = {
+    'aguacero': (-1004429273910, -1004322133552, None),
+    'avilenasvip': (-1005969520662, -1003990665284, -1003205423598),
+    'becadas': (-1003715472779, -1004396313694, None),
+    'camagueyvip': (-1005957248324, -1004404147879, -1003281699302),
+    'cienfuegosvip': (-1004455969219, -1005854720231, None),
+    'cubabella': (-1003180960156, -1005969064304, None),
+    'cubaenlacasa': (-1003751804239, -1005963060651, None),
+    'cubalseros': (-1005917953668, -1004416908062, -1003381170605),
+    'cubanasyuma': (-1003736578032, -1004393756647, None),
+    'cubaneando': (-1003363576347, -1004388619837, None),
+    'farandulahabana': (-1003238413148, -1004376061132, None),
+    'galeria_actual': (-1003431747248, -1005903093967, None),
+    'granmavip': (-1003488300663, -1003327488417, None),
+    'holguinvip': (-1003205377675, -1005676349098, None),
+    'jineteras': (-1005895206720, -1004372893498, -1003484699520),
+    'lastunasvip': (-1004441462607, -1005601976514, -1003153267514),
+    'lavaqueria': (-1003432967322, -1004312121756, None),
+    'matanzasvip': (-1005660268771, -1003436178536, -1003395084214),
+    'pinarvip': (-1003995229175, -1005634163421, None),
+    'revolico': (-1003279295849, -1005718113487, None),
+    'sanctispiritus': (-1003019391474, -1003369774688, None),
+    'tierracaliente': (-1004365704264, -1004499025482, None),
+    'tortilleras': (-1003788824001, -1006029746489, None),
+    'lataberna': (-1003449370256, None, None),
+    'combo_cubalseros': (-1003293684959, None, None),
+}

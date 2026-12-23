@@ -4,7 +4,7 @@ import logging
 import os
 import time
 
-from telethon import errors, types, utils
+from telethon import errors, types, utils, functions
 
 from . import policy_editor
 from .protected import sources
@@ -22,7 +22,7 @@ def source_id(entity):
     return peer if -(2**63) < peer < 0 else None
 
 
-async def collect(client, uid, directory=None, linked=None):
+async def collect(client, uid, directory=None, linked=None, entities=None):
     me = await client.get_me()
     if not me or me.id != uid or getattr(me, 'bot', False):
         raise ValueError('Account identity unavailable')
@@ -35,10 +35,36 @@ async def collect(client, uid, directory=None, linked=None):
             if (linked is not None and getattr(dialog.entity,'megagroup',False)
                     and getattr(dialog.entity,'has_link',False) and not getattr(dialog.entity,'broadcast',False)):
                 linked.add(peer)
+                if entities is not None:
+                    entities[peer] = dialog.entity
             if directory is not None:
                 kind = 'channel' if getattr(dialog.entity, 'broadcast', False) else 'group'
                 directory[str(peer)] = [kind, str(getattr(dialog.entity, 'title', '') or '')[:180]]
     return found
+
+
+async def linked_peers(service, client, entities):
+    from .combo_discussions import COMBOS
+    from .gallery_protection import read_directory
+    previous = await read_directory(service)
+    peers = dict(previous.get('peers',{}))
+    # Only query the two membership-only groups and newly joined discussions.
+    # Cache verified numeric links, never fetch posts or conversation history.
+    fallback = {gid for gid,cid,_ in COMBOS.values() if not cid}
+    recent = set(entities) - set(previous.get('linked',[]))
+    for gid in sorted((fallback | recent) & set(entities)):
+        if str(gid) in peers:
+            continue
+        try:
+            async with asyncio.timeout(4):
+                full = (await client(functions.channels.GetFullChannelRequest(entities[gid]))).full_chat
+            if full.id==entities[gid].id and full.linked_chat_id:
+                peers[str(gid)] = [utils.get_peer_id(types.PeerChannel(full.linked_chat_id)), int(time.time())]
+        except errors.FloodWaitError:
+            raise
+        except (TimeoutError, errors.RPCError, ValueError):
+            continue
+    return peers
 
 
 async def scan(service, uid):
@@ -61,8 +87,9 @@ async def scan(service, uid):
                     await client.connect()
                     directory = {}
                     linked = set()
-                    await collect(client, uid, directory, linked)
-                    return directory, linked
+                    entities = {}
+                    await collect(client, uid, directory, linked, entities)
+                    return directory, linked, await linked_peers(service,client,entities)
             finally:
                 await client.disconnect()
         finally:
@@ -93,9 +120,9 @@ async def watch(service):
             if found is None:
                 delay = 15
             else:
-                directory, linked = found
+                directory, linked, peers = found
                 from .gallery_protection import remember_dialogs
-                result = await remember_dialogs(service, directory, linked)
+                result = await remember_dialogs(service, directory, linked, peers)
                 if first or result['changed']:
                     LOG.warning('Discussion groups checked=%d linked=%d changed=%d', len(result['items']), len(linked), result['changed'])
                 first = False
